@@ -1,0 +1,2042 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>아키텍처 — 한 화면 게임과 단체 게임</title>
+    <style>
+      :root {
+        --bg: #fffbeb;
+        --surface: #ffffff;
+        --surface-2: #fef3c7;
+        --border: #fde68a;
+        --border-2: #e7e5e4;
+        --ink: #1c1917;
+        --ink-2: #44403c;
+        --muted: #78716c;
+        --accent: #b45309;
+        --accent-bg: #fef3c7;
+        --good: #047857;
+        --good-bg: #ecfdf5;
+        --bad: #be123c;
+        --bad-bg: #fff1f2;
+        --code-bg: #fafaf9;
+        --s-js: #d97706;
+        --s-render: #3b82f6;
+        --shadow: 0 1px 2px rgba(120, 53, 15, 0.06), 0 4px 16px rgba(120, 53, 15, 0.05);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0a09;
+          --surface: #1c1917;
+          --surface-2: #292524;
+          --border: #44403c;
+          --border-2: #3a3532;
+          --ink: #fafaf9;
+          --ink-2: #d6d3d1;
+          --muted: #a8a29e;
+          --accent: #fbbf24;
+          --accent-bg: #3b2a0a;
+          --good: #34d399;
+          --good-bg: #052e22;
+          --bad: #fb7185;
+          --bad-bg: #3b0a17;
+          --code-bg: #0f0d0c;
+          --shadow: none;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 16px;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.7 Pretendard,
+          'Pretendard Variable',
+          'Malgun Gothic',
+          'Apple SD Gothic Neo',
+          system-ui,
+          sans-serif;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+      }
+      .ic {
+        width: 1.1em;
+        height: 1.1em;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        vertical-align: -0.18em;
+      }
+      a {
+        color: var(--accent);
+      }
+      code,
+      pre {
+        font-family: 'Cascadia Code', Consolas, 'D2Coding', monospace;
+        font-size: 13px;
+      }
+      code {
+        background: var(--surface-2);
+        padding: 1px 5px;
+        border-radius: 5px;
+      }
+      pre {
+        background: var(--code-bg);
+        border: 1px solid var(--border-2);
+        border-radius: 12px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        line-height: 1.55;
+        margin: 12px 0;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+
+      /* layout: nav column + content that fills the rest */
+      .layout {
+        display: grid;
+        grid-template-columns: 1fr;
+      }
+      nav.toc {
+        display: none;
+      }
+      @media (min-width: 1100px) {
+        .layout {
+          grid-template-columns: 250px 1fr;
+        }
+        nav.toc {
+          display: block;
+          position: sticky;
+          top: 0;
+          align-self: start;
+          height: 100vh;
+          overflow-y: auto;
+          padding: 28px 16px 28px 24px;
+          border-right: 1px solid var(--border);
+        }
+      }
+      nav.toc .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 800;
+        font-size: 14px;
+        margin-bottom: 14px;
+      }
+      nav.toc ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      nav.toc a {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 6px 10px;
+        border-radius: 8px;
+        color: var(--ink-2);
+        text-decoration: none;
+        font-size: 14px;
+      }
+      nav.toc a:hover,
+      nav.toc a:focus-visible {
+        background: var(--accent-bg);
+        color: var(--ink);
+        outline: none;
+      }
+      nav.toc a .n {
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        width: 1.4em;
+        flex: none;
+      }
+      nav.toc a.sub {
+        padding-left: 32px;
+        font-size: 13px;
+      }
+
+      main {
+        padding: 24px 16px 64px;
+        min-width: 0;
+      }
+      @media (min-width: 700px) {
+        main {
+          padding: 36px 40px 80px;
+        }
+      }
+
+      /* mobile toc */
+      details.mtoc {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 4px 14px;
+        margin: 18px 0 8px;
+      }
+      details.mtoc summary {
+        cursor: pointer;
+        font-weight: 700;
+        padding: 8px 0;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        list-style: none;
+      }
+      details.mtoc summary::-webkit-details-marker {
+        display: none;
+      }
+      details.mtoc ol {
+        margin: 0 0 10px;
+        padding-left: 1.4em;
+        columns: 2;
+        column-gap: 24px;
+      }
+      details.mtoc li {
+        break-inside: avoid;
+      }
+      @media (min-width: 1100px) {
+        details.mtoc {
+          display: none;
+        }
+      }
+
+      header.hero h1 {
+        font-size: clamp(24px, 4vw, 34px);
+        line-height: 1.3;
+        margin: 6px 0 10px;
+        letter-spacing: -0.02em;
+      }
+      .eyebrow {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--accent);
+        background: var(--accent-bg);
+        padding: 3px 10px;
+        border-radius: 999px;
+      }
+      .lead {
+        font-size: 16px;
+        color: var(--ink-2);
+        margin: 0 0 18px;
+      }
+      .meta {
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .decisions {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+        margin: 18px 0 8px;
+      }
+      .decision {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 14px 16px;
+        box-shadow: var(--shadow);
+      }
+      .decision .k {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 800;
+        font-size: 15px;
+      }
+      .decision .k .ic {
+        color: var(--accent);
+        width: 20px;
+        height: 20px;
+      }
+      .decision p {
+        margin: 6px 0 0;
+        font-size: 14px;
+        color: var(--ink-2);
+      }
+
+      section {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 20px 18px;
+        margin: 22px 0;
+        box-shadow: var(--shadow);
+      }
+      @media (min-width: 700px) {
+        section {
+          padding: 26px 30px;
+        }
+      }
+      section > h2 {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 21px;
+        margin: 0 0 12px;
+        letter-spacing: -0.01em;
+      }
+      section > h2 .num {
+        display: inline-grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        flex: none;
+        background: var(--accent-bg);
+        color: var(--accent);
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+      }
+      h3 {
+        font-size: 17px;
+        margin: 22px 0 8px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      h3 .ic {
+        color: var(--accent);
+      }
+      p {
+        margin: 8px 0;
+      }
+      ul {
+        margin: 8px 0;
+        padding-left: 1.3em;
+      }
+      li {
+        margin: 4px 0;
+      }
+      li > ul {
+        margin: 2px 0;
+      }
+      strong {
+        font-weight: 800;
+      }
+
+      /* tables: rows turn into cards on narrow screens */
+      .tbl {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      .tbl th {
+        text-align: left;
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 700;
+        padding: 8px 12px;
+        border-bottom: 2px solid var(--border);
+        white-space: nowrap;
+      }
+      .tbl td {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border-2);
+        vertical-align: top;
+      }
+      .tbl tr:last-child td {
+        border-bottom: 0;
+      }
+      .tbl td:first-child {
+        font-weight: 700;
+      }
+      .tbl .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      @media (max-width: 699px) {
+        .tbl.stack thead {
+          display: none;
+        }
+        .tbl.stack,
+        .tbl.stack tbody,
+        .tbl.stack tr,
+        .tbl.stack td {
+          display: block;
+          width: 100%;
+        }
+        .tbl.stack tr {
+          border: 1px solid var(--border-2);
+          border-radius: 12px;
+          padding: 8px 12px;
+          margin: 10px 0;
+          background: var(--surface);
+        }
+        .tbl.stack td {
+          border: 0;
+          padding: 4px 0;
+        }
+        .tbl.stack td::before {
+          content: attr(data-label);
+          display: block;
+          font-size: 12px;
+          font-weight: 700;
+          color: var(--muted);
+        }
+        .tbl.stack td:first-child::before {
+          display: none;
+        }
+        .tbl.stack td:first-child {
+          font-size: 15px;
+        }
+      }
+
+      .pill {
+        display: inline-flex;
+        gap: 5px;
+        align-items: center;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 2px 9px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .pill.good {
+        color: var(--good);
+        background: var(--good-bg);
+      }
+      .pill.bad {
+        color: var(--bad);
+        background: var(--bad-bg);
+      }
+      .no {
+        color: var(--muted);
+      }
+      .no .ic {
+        color: var(--bad);
+      }
+
+      .callout {
+        display: flex;
+        gap: 10px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: var(--accent-bg);
+        color: var(--ink);
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      .callout .ic {
+        color: var(--accent);
+        margin-top: 3px;
+      }
+      .callout.warn {
+        background: var(--bad-bg);
+      }
+      .callout.warn .ic {
+        color: var(--bad);
+      }
+
+      /* chart */
+      .chart {
+        margin: 14px 0 6px;
+      }
+      .chart .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        font-size: 13px;
+        color: var(--ink-2);
+        margin-bottom: 8px;
+      }
+      .chart .legend span {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .chart .sw {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        display: inline-block;
+      }
+      /* label | bar area (shared scale) | value: the value column is fixed so every bar uses the same width */
+      .chart .row {
+        display: grid;
+        grid-template-columns: 6em minmax(0, 1fr) 8.5em;
+        gap: 10px;
+        align-items: center;
+        margin: 7px 0;
+      }
+      .chart .lbl {
+        font-size: 13px;
+        color: var(--ink-2);
+        text-align: right;
+      }
+      .chart .track {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 0;
+        height: 26px;
+        min-width: 0;
+      }
+      .chart .seg {
+        height: 22px;
+        position: relative;
+        cursor: default;
+        flex: none;
+      }
+      .chart .seg + .seg {
+        margin-left: 2px;
+      }
+      .chart .seg.first {
+        border-radius: 4px 0 0 4px;
+      }
+      .chart .seg.last {
+        border-radius: 0 4px 4px 0;
+      }
+      .chart .seg.only {
+        border-radius: 4px;
+      }
+      .chart .seg.js {
+        background: var(--s-js);
+      }
+      .chart .seg.render {
+        background: var(--s-render);
+      }
+      .chart .val {
+        font-size: 13px;
+        color: var(--ink);
+        font-weight: 700;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .chart .val small {
+        font-weight: 500;
+        color: var(--muted);
+      }
+      .chart .axis {
+        display: grid;
+        grid-template-columns: 6em minmax(0, 1fr) 8.5em;
+        gap: 10px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .chart .axis .ends {
+        display: flex;
+        justify-content: space-between;
+        border-top: 1px solid var(--border-2);
+        padding-top: 3px;
+      }
+      @media (min-width: 700px) {
+        .tbl td:first-child {
+          white-space: nowrap;
+        }
+      }
+      @media (max-width: 699px) {
+        /* narrow: give the bars room, drop the JS side note (the table below has it) */
+        .chart .row,
+        .chart .axis {
+          grid-template-columns: 4em minmax(0, 1fr) 4.2em;
+          gap: 8px;
+        }
+        .chart .val small {
+          display: none;
+        }
+        pre {
+          white-space: pre-wrap;
+        }
+        .mux {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+        .mux .ar {
+          transform: rotate(90deg);
+          margin-left: 16px;
+        }
+      }
+      .tip {
+        position: fixed;
+        z-index: 10;
+        pointer-events: none;
+        background: var(--ink);
+        color: var(--bg);
+        font-size: 12px;
+        padding: 6px 9px;
+        border-radius: 8px;
+        opacity: 0;
+        transform: translate(-50%, calc(-100% - 10px));
+        white-space: nowrap;
+      }
+      .tip.on {
+        opacity: 1;
+      }
+
+      /* composition diagram */
+      .arch {
+        display: grid;
+        gap: 0;
+        margin: 14px 0;
+      }
+      .cloud {
+        border: 2px solid var(--accent);
+        border-radius: 18px;
+        padding: 14px 16px;
+        background: var(--accent-bg);
+      }
+      .cloud .t {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 800;
+      }
+      .cloud .t .ic {
+        color: var(--accent);
+        width: 20px;
+        height: 20px;
+      }
+      .cloud ul {
+        list-style: none;
+        padding: 0;
+        margin: 10px 0 0;
+        display: grid;
+        gap: 8px;
+        grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+      }
+      .cloud li {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 8px 12px;
+        margin: 0;
+        font-size: 14px;
+      }
+      .cloud li b {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .wire {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+        padding: 6px 0;
+      }
+      .wire::before,
+      .wire::after {
+        content: '';
+        width: 2px;
+        height: 18px;
+        background: var(--border);
+      }
+      .roles {
+        display: grid;
+        gap: 10px;
+        grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+      }
+      .role {
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 12px 14px;
+        background: var(--surface);
+      }
+      .role .t {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-weight: 800;
+      }
+      .role .t .ic {
+        width: 20px;
+        height: 20px;
+        color: var(--accent);
+      }
+      .role .who {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .role ul {
+        font-size: 14px;
+        padding-left: 1.1em;
+        margin: 6px 0 0;
+      }
+
+      /* flow */
+      .flow {
+        list-style: none;
+        padding: 0;
+        margin: 14px 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: stretch;
+      }
+      .flow li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0;
+      }
+      .flow .step {
+        background: var(--surface-2);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 8px 12px;
+        font-size: 14px;
+      }
+      .flow .step b {
+        display: block;
+        font-size: 12px;
+        color: var(--accent);
+      }
+      .flow .ar {
+        color: var(--muted);
+      }
+      .loop {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--muted);
+      }
+
+      .two {
+        display: grid;
+        gap: 14px;
+        grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+      }
+      .box {
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 14px 16px;
+        background: var(--surface);
+        min-width: 0;
+      }
+      .box > h3 {
+        margin-top: 0;
+      }
+
+      .timeline {
+        display: grid;
+        gap: 8px;
+        grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+        margin: 12px 0;
+        counter-reset: tl;
+      }
+      .tstep {
+        position: relative;
+        border-left: 3px solid var(--accent);
+        padding: 4px 0 4px 12px;
+        font-size: 14px;
+      }
+      .tstep b {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+
+      .mux {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin: 12px 0;
+        font-size: 14px;
+      }
+      .mux .q {
+        border: 1px dashed var(--border);
+        border-radius: 12px;
+        padding: 8px 12px;
+        background: var(--code-bg);
+      }
+      .mux .q div {
+        display: grid;
+        grid-template-columns: 5.5em auto;
+        gap: 8px;
+        font-size: 13px;
+      }
+      .mux .q div span:last-child {
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+      }
+      .mux .q div.hit span:last-child {
+        color: var(--accent);
+      }
+      .mux .q div.hit {
+        color: var(--accent);
+        font-weight: 700;
+      }
+
+      footer {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 30px;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-monitor" viewBox="0 0 24 24">
+        <rect width="20" height="14" x="2" y="3" rx="2" />
+        <line x1="8" x2="16" y1="21" y2="21" />
+        <line x1="12" x2="12" y1="17" y2="21" />
+      </symbol>
+      <symbol id="i-smartphone" viewBox="0 0 24 24">
+        <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+        <path d="M12 18h.01" />
+      </symbol>
+      <symbol id="i-crown" viewBox="0 0 24 24">
+        <path
+          d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"
+        />
+        <path d="M5 21h14" />
+      </symbol>
+      <symbol id="i-users" viewBox="0 0 24 24">
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <circle cx="9" cy="7" r="4" />
+      </symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" /></symbol>
+      <symbol id="i-database" viewBox="0 0 24 24">
+        <ellipse cx="12" cy="5" rx="9" ry="3" />
+        <path d="M3 5V19A9 3 0 0 0 21 19V5" />
+        <path d="M3 12A9 3 0 0 0 21 12" />
+      </symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24">
+        <path d="M12 6v6l4 2" />
+        <circle cx="12" cy="12" r="10" />
+      </symbol>
+      <symbol id="i-shield-check" viewBox="0 0 24 24">
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24">
+        <path
+          d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"
+        />
+        <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+      </symbol>
+      <symbol id="i-flask-conical" viewBox="0 0 24 24">
+        <path
+          d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"
+        />
+        <path d="M6.453 15h11.094" />
+        <path d="M8.5 2h7" />
+      </symbol>
+      <symbol id="i-list-checks" viewBox="0 0 24 24">
+        <path d="M13 5h8" />
+        <path d="M13 12h8" />
+        <path d="M13 19h8" />
+        <path d="m3 17 2 2 4-4" />
+        <path d="m3 7 2 2 4-4" />
+      </symbol>
+      <symbol id="i-folder-tree" viewBox="0 0 24 24">
+        <path
+          d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
+        />
+        <path
+          d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"
+        />
+        <path d="M3 5a2 2 0 0 0 2 2h3" />
+        <path d="M3 3v13a2 2 0 0 0 2 2h3" />
+      </symbol>
+      <symbol id="i-gamepad-2" viewBox="0 0 24 24">
+        <line x1="6" x2="10" y1="11" y2="11" />
+        <line x1="8" x2="8" y1="9" y2="13" />
+        <line x1="15" x2="15.01" y1="12" y2="12" />
+        <line x1="18" x2="18.01" y1="10" y2="10" />
+        <path
+          d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"
+        />
+      </symbol>
+      <symbol id="i-dices" viewBox="0 0 24 24">
+        <rect width="12" height="12" x="2" y="10" rx="2" ry="2" />
+        <path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6" />
+        <path d="M6 18h.01" />
+        <path d="M10 14h.01" />
+        <path d="M15 6h.01" />
+        <path d="M18 9h.01" />
+      </symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24">
+        <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" />
+        <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" />
+        <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" />
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+      </symbol>
+      <symbol id="i-wifi-off" viewBox="0 0 24 24">
+        <path d="M12 20h.01" />
+        <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+        <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
+        <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
+        <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
+        <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
+        <path d="m2 2 20 20" />
+      </symbol>
+      <symbol id="i-battery-low" viewBox="0 0 24 24">
+        <path d="M22 14v-4" />
+        <path d="M6 14v-4" />
+        <rect x="2" y="6" width="16" height="12" rx="2" />
+      </symbol>
+      <symbol id="i-refresh-cw" viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+        <path d="M8 16H3v5" />
+      </symbol>
+      <symbol id="i-key-round" viewBox="0 0 24 24">
+        <path
+          d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
+        />
+        <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+      </symbol>
+      <symbol id="i-alarm-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="13" r="8" />
+        <path d="M12 9v4l2 2" />
+        <path d="M5 3 2 6" />
+        <path d="m22 6-3-3" />
+        <path d="M6.38 18.7 4 21" />
+        <path d="M17.64 18.67 20 21" />
+      </symbol>
+      <symbol id="i-circle-check" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol id="i-triangle-alert" viewBox="0 0 24 24">
+        <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+        <path d="M12 9v4" />
+        <path d="M12 17h.01" />
+      </symbol>
+      <symbol id="i-arrow-right" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+        <path d="m12 5 7 7-7 7" />
+      </symbol>
+      <symbol id="i-arrow-down" viewBox="0 0 24 24">
+        <path d="M12 5v14" />
+        <path d="m19 12-7 7-7-7" />
+      </symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24">
+        <path d="M12 20v2" />
+        <path d="M12 2v2" />
+        <path d="M17 20v2" />
+        <path d="M17 2v2" />
+        <path d="M2 12h2" />
+        <path d="M2 17h2" />
+        <path d="M2 7h2" />
+        <path d="M20 12h2" />
+        <path d="M20 17h2" />
+        <path d="M20 7h2" />
+        <path d="M7 20v2" />
+        <path d="M7 2v2" />
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <rect x="8" y="8" width="8" height="8" rx="1" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </symbol>
+      <symbol id="i-qr-code" viewBox="0 0 24 24">
+        <rect width="5" height="5" x="3" y="3" rx="1" />
+        <rect width="5" height="5" x="16" y="3" rx="1" />
+        <rect width="5" height="5" x="3" y="16" rx="1" />
+        <path d="M21 16h-3a2 2 0 0 0-2 2v3" />
+        <path d="M21 21v.01" />
+        <path d="M12 7v3a2 2 0 0 1-2 2H7" />
+        <path d="M3 12h.01" />
+        <path d="M12 3h.01" />
+        <path d="M12 16v.01" />
+        <path d="M16 12h1" />
+        <path d="M21 12v.01" />
+        <path d="M12 21v-1" />
+      </symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24">
+        <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-4" />
+        <path d="M12 8h.01" />
+      </symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24">
+        <path
+          d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+        />
+        <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
+        <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+      </symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24">
+        <path
+          d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+        />
+      </symbol>
+      <symbol id="i-memory-stick" viewBox="0 0 24 24">
+        <path d="M6 19v-3" />
+        <path d="M10 19v-3" />
+        <path d="M14 19v-3" />
+        <path d="M18 19v-3" />
+        <path d="M8 11V9" />
+        <path d="M16 11V9" />
+        <path d="M12 11V9" />
+        <path d="M2 15h20" />
+        <path
+          d="M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z"
+        />
+      </symbol>
+      <symbol id="i-circle-x" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m15 9-6 6" />
+        <path d="m9 9 6 6" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-scale" viewBox="0 0 24 24">
+        <path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+        <path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />
+        <path d="M7 21h10" />
+        <path d="M12 3v18" />
+        <path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />
+      </symbol>
+      <symbol id="i-timer" viewBox="0 0 24 24">
+        <line x1="10" x2="14" y1="2" y2="2" />
+        <line x1="12" x2="15" y1="14" y2="11" />
+        <circle cx="12" cy="14" r="8" />
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />
+      </symbol>
+      <symbol id="i-trophy" viewBox="0 0 24 24">
+        <path d="M10 14.66v1.626a2 2 0 0 1-.976 1.696A5 5 0 0 0 7 21.978" />
+        <path d="M14 14.66v1.626a2 2 0 0 0 .976 1.696A5 5 0 0 1 17 21.978" />
+        <path d="M18 9h1.5a1 1 0 0 0 0-5H18" />
+        <path d="M4 22h16" />
+        <path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" />
+        <path d="M6 9H4.5a1 1 0 0 1 0-5H6" />
+      </symbol>
+      <symbol id="i-route" viewBox="0 0 24 24">
+        <circle cx="6" cy="19" r="3" />
+        <path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" />
+        <circle cx="18" cy="5" r="3" />
+      </symbol>
+      <symbol id="i-radio" viewBox="0 0 24 24">
+        <path d="M16.247 7.761a6 6 0 0 1 0 8.478" />
+        <path d="M19.075 4.933a10 10 0 0 1 0 14.134" />
+        <path d="M4.925 19.067a10 10 0 0 1 0-14.134" />
+        <path d="M7.753 16.239a6 6 0 0 1 0-8.478" />
+        <circle cx="12" cy="12" r="2" />
+      </symbol>
+    </svg>
+
+    <div class="layout">
+      <nav class="toc" aria-label="목차">
+        <div class="brand">
+          <svg class="ic"><use href="#i-dices" /></svg> 누가 쏠까 아키텍처
+        </div>
+        <ol>
+          <li>
+            <a href="#req"><span class="n">1</span>요구와 전제</a>
+          </li>
+          <li>
+            <a href="#decisions"><span class="n">2</span>결정</a>
+          </li>
+          <li>
+            <a href="#arch"><span class="n">3</span>구성</a>
+          </li>
+          <li>
+            <a href="#folders"><span class="n">4</span>폴더 구조</a>
+          </li>
+          <li>
+            <a href="#contract"><span class="n">5</span>게임 계약</a>
+          </li>
+          <li><a class="sub" href="#replay">운에 맡기는 게임</a></li>
+          <li><a class="sub" href="#party">입력으로 겨루는 게임</a></li>
+          <li>
+            <a href="#room"><span class="n">6</span>방 흐름</a>
+          </li>
+          <li>
+            <a href="#conn"><span class="n">7</span>연결과 재접속</a>
+          </li>
+          <li><a class="sub" href="#persist">상태 저장</a></li>
+          <li><a class="sub" href="#alarm">예약 하나로 여러 일</a></li>
+          <li>
+            <a href="#security"><span class="n">8</span>보안·데이터</a>
+          </li>
+          <li>
+            <a href="#cost"><span class="n">9</span>비용</a>
+          </li>
+          <li>
+            <a href="#test"><span class="n">10</span>시험</a>
+          </li>
+          <li>
+            <a href="#phases"><span class="n">11</span>단계</a>
+          </li>
+          <li>
+            <a href="#notes"><span class="n">–</span>참고</a>
+          </li>
+        </ol>
+      </nav>
+
+      <main>
+        <header class="hero">
+          <span class="eyebrow"
+            ><svg class="ic"><use href="#i-layers" /></svg> 설계 문서</span
+          >
+          <h1>한 화면 게임과 단체 게임 아키텍처</h1>
+          <p class="lead">
+            지금 있는 한 화면 게임 11종은 그대로 두고, 여러 사람이 각자 폰으로 들어오는 단체 게임을 같은 코드베이스에
+            더한다.
+          </p>
+          <p class="meta">2026-11-14 · 실측과 공식 문서 확인, 독립 검토 지적 19개 반영 · 2026-11-17 현재 코드에 맞춤</p>
+
+          <div class="decisions">
+            <div class="decision">
+              <div class="k">
+                <svg class="ic"><use href="#i-monitor" /></svg>화면은 웹 유지
+              </div>
+              <p>React + TS. Rust 는 쓰지 않는다. JS 몫이 메모리의 5% 안팎이라 바꿔도 줄지 않는다.</p>
+            </div>
+            <div class="decision">
+              <div class="k">
+                <svg class="ic"><use href="#i-cpu" /></svg>엔진은 TS 하나
+              </div>
+              <p>화면과 서버가 같은 엔진 패키지를 쓴다. 게임을 두 번 짜지 않는다.</p>
+            </div>
+            <div class="decision">
+              <div class="k">
+                <svg class="ic"><use href="#i-cloud" /></svg>방 서버는 Cloudflare
+              </div>
+              <p>방 하나 = Durable Object 하나. https 라 브라우저 기능이 막히지 않고, 무료 한도 안에서 돈다.</p>
+            </div>
+            <div class="decision">
+              <div class="k">
+                <svg class="ic"><use href="#i-shield-check" /></svg>서버가 판을 쥔다
+              </div>
+              <p>상태·무작위·판정은 서버에. 기기가 잠들거나 꺼져도 판이 이어지고 결과를 조작할 수 없다.</p>
+            </div>
+          </div>
+
+          <details class="mtoc">
+            <summary>
+              <svg class="ic"><use href="#i-list-checks" /></svg>목차
+            </summary>
+            <ol>
+              <li><a href="#req">요구와 전제</a></li>
+              <li><a href="#decisions">결정</a></li>
+              <li><a href="#arch">구성</a></li>
+              <li><a href="#folders">폴더 구조</a></li>
+              <li><a href="#contract">게임 계약</a></li>
+              <li><a href="#room">방 흐름</a></li>
+              <li><a href="#conn">연결과 재접속</a></li>
+              <li><a href="#security">보안·데이터</a></li>
+              <li><a href="#cost">비용</a></li>
+              <li><a href="#test">시험</a></li>
+              <li><a href="#phases">단계</a></li>
+              <li><a href="#notes">참고</a></li>
+            </ol>
+          </details>
+        </header>
+
+        <section id="req">
+          <h2><span class="num">1</span>요구와 전제</h2>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>항목</th>
+                <th>내용</th>
+                <th>근거</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>게임 수</td>
+                <td data-label="내용">계속 늘린다</td>
+                <td data-label="근거">사용자 계획</td>
+              </tr>
+              <tr>
+                <td>단체 게임</td>
+                <td data-label="내용">팀을 나눠 각자 폰으로 참여한다. 수십 명 규모</td>
+                <td data-label="근거">사용자 계획</td>
+              </tr>
+              <tr>
+                <td>참가자 기기</td>
+                <td data-label="내용">설치 없이 QR 코드로 들어온다</td>
+                <td data-label="근거">폰마다 앱을 깔 수 없다</td>
+              </tr>
+              <tr>
+                <td>메모리</td>
+                <td data-label="내용">적게 쓴다</td>
+                <td data-label="근거">사용자 선호</td>
+              </tr>
+              <tr>
+                <td>서버 부담</td>
+                <td data-label="내용">적게</td>
+                <td data-label="근거">처음부터의 요구</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <h3>
+            <svg class="ic"><use href="#i-memory-stick" /></svg>메모리 실측
+          </h3>
+          <p class="meta">
+            2026-11-14, headless Chromium, 프로덕션 빌드. 막대 전체가 renderer 프로세스 메모리이고, 그중 JS heap(React
+            포함)을 따로 칠했다.
+          </p>
+          <div
+            class="chart"
+            role="img"
+            aria-label="화면별 메모리. 빈 페이지 21MB, 로비 46MB 중 JS 3.2MB, 씨름판 102MB 중 JS 5.1MB, 돌림판 115MB 중 JS 3.8MB"
+          >
+            <div class="legend" aria-hidden="true">
+              <span><i class="sw" style="background: var(--s-js)"></i>JS heap (React 포함)</span>
+              <span><i class="sw" style="background: var(--s-render)"></i>나머지 (브라우저 그리기)</span>
+            </div>
+            <div id="memRows"></div>
+            <div class="axis" aria-hidden="true">
+              <span></span><span class="ends"><span>0</span><span>60</span><span>120 MB</span></span
+              ><span></span>
+            </div>
+          </div>
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>화면</th>
+                <th class="num">JS heap</th>
+                <th class="num">renderer 전체</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>빈 페이지</td>
+                <td class="num">–</td>
+                <td class="num">21 MB</td>
+              </tr>
+              <tr>
+                <td>로비</td>
+                <td class="num">3.2 MB</td>
+                <td class="num">46 MB</td>
+              </tr>
+              <tr>
+                <td>씨름판 진행 중</td>
+                <td class="num">5.1 MB</td>
+                <td class="num">102 MB</td>
+              </tr>
+              <tr>
+                <td>돌림판 진행 중</td>
+                <td class="num">3.8 MB</td>
+                <td class="num">115 MB</td>
+              </tr>
+            </tbody>
+          </table>
+          <ul>
+            <li>
+              메모리 대부분은 브라우저가 화면을 그리는 데 쓴다. React 를 포함한 JS 의 몫은 5% 안팎이다. blur·shadow 를
+              꺼도 수치가 같았다.
+            </li>
+            <li>
+              <code>http://&lt;LAN-IP&gt;</code> 로 열면 <code>isSecureContext=false</code> 라 clipboard·service
+              worker·wake lock 이 모두 꺼진다. iOS 흔들기(DeviceMotion)도 https 와 사용자 탭 안의 권한 요청이 필요하다.
+            </li>
+            <li>
+              빌드는 JS·CSS 를 넣은 HTML 한 파일 약 980 KB(gzip 287 KB)다. 게임을 늘리면 그만큼 커진다. 위 메모리 수치는
+              2026-11-14 빌드 기준이다.
+            </li>
+          </ul>
+        </section>
+
+        <section id="decisions">
+          <h2><span class="num">2</span>결정</h2>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>결정</th>
+                <th>고른 것</th>
+                <th>고르지 않은 것과 이유</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>화면 기술</td>
+                <td data-label="고른 것">웹(React + TS) 유지</td>
+                <td data-label="고르지 않은 것과 이유">
+                  Rust 네이티브는 폰마다 설치가 필요하다. Rust→wasm 이나 다른 프레임워크로 줄일 수 있는 메모리는 JS 몫(5
+                  MB 안팎) 안이다
+                </td>
+              </tr>
+              <tr>
+                <td>게임 로직 언어</td>
+                <td data-label="고른 것">TS 하나. 화면·서버가 같은 엔진 패키지를 쓴다</td>
+                <td data-label="고르지 않은 것과 이유">서버만 Rust 로 하면 엔진을 두 언어로 유지해야 한다</td>
+              </tr>
+              <tr>
+                <td>단체 게임 서버</td>
+                <td data-label="고른 것">Cloudflare Workers + Durable Objects (방 하나 = 객체 하나)</td>
+                <td data-label="고르지 않은 것과 이유">
+                  노트북 로컬 서버는 http 라 브라우저 기능이 막히고, 핫스팟은 붙일 수 있는 기기 수에 한계가 있다. VPS 는
+                  상시 비용과 관리가 든다. Supabase·Firebase 실시간 기능은 서버 쪽 판정 로직을 두기 어렵다
+                </td>
+              </tr>
+              <tr>
+                <td>판을 쥐는 곳</td>
+                <td data-label="고른 것">서버(방 객체)가 상태·무작위·판정을 쥔다</td>
+                <td data-label="고르지 않은 것과 이유">
+                  호스트 브라우저가 쥐면 그 기기가 잠들거나 새로고침될 때 판이 사라지고, 참가자가 결과를 조작할 수 있다
+                </td>
+              </tr>
+              <tr>
+                <td>운에 맡기는 게임 전달</td>
+                <td data-label="고른 것">
+                  서버가 결과까지 미리 계산해 Timeline 한 덩어리로 보낸다. 위치 기록은 TV 에만
+                </td>
+                <td data-label="고르지 않은 것과 이유">
+                  매 프레임 위치를 흘려보내면 서버가 쉬지 못한다. 기기마다 같은 seed 로 따로 계산하면 JS
+                  엔진(V8·JavaScriptCore)마다 <code>Math.sin</code> 등의 결과가 달라 순위가 어긋날 수 있다
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="arch">
+          <h2><span class="num">3</span>구성</h2>
+          <div class="arch">
+            <div class="cloud">
+              <div class="t">
+                <svg class="ic"><use href="#i-cloud" /></svg>Cloudflare
+              </div>
+              <ul>
+                <li>
+                  <b
+                    ><svg class="ic"><use href="#i-zap" /></svg>Worker</b
+                  >정적 파일, <code>/api/rooms</code> 생성
+                </li>
+                <li>
+                  <b
+                    ><svg class="ic"><use href="#i-gamepad-2" /></svg>Durable Object "Room"</b
+                  >방마다 1개. 상태·무작위·판정·재접속
+                </li>
+                <li>
+                  <b
+                    ><svg class="ic"><use href="#i-database" /></svg>SQLite</b
+                  >상태 스냅샷, 예약 표
+                </li>
+              </ul>
+            </div>
+            <div class="wire">wss</div>
+            <div class="roles">
+              <div class="role">
+                <div class="t">
+                  <svg class="ic"><use href="#i-monitor" /></svg>화면 (display)
+                </div>
+                <div class="who">TV·노트북 1대</div>
+                <ul>
+                  <li>연출만 한다</li>
+                  <li>진행자가 발급한 display 토큰으로만 열린다</li>
+                </ul>
+              </div>
+              <div class="role">
+                <div class="t">
+                  <svg class="ic"><use href="#i-crown" /></svg>진행자 (host)
+                </div>
+                <div class="who">진행자 폰 1~2대</div>
+                <ul>
+                  <li>게임 선택·시작·팀 나누기</li>
+                  <li>모두 꺼져도 복구 PIN 으로 되찾는다</li>
+                </ul>
+              </div>
+              <div class="role">
+                <div class="t">
+                  <svg class="ic"><use href="#i-smartphone" /></svg>참가자 (player)
+                </div>
+                <div class="who">각자 폰 × N</div>
+                <ul>
+                  <li>버튼·투표·흔들기</li>
+                  <li>지금 내 상태와 순위</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+          <ul>
+            <li>화면과 진행자를 나눠, TV 노트북이 꺼져도 진행자 폰으로 판을 이어 간다.</li>
+            <li>
+              진행자는 2명까지 둘 수 있다. 방을 만들 때 진행자 복구 PIN 을 TV 화면에 한 번 보여 준다. 진행자 폰이 모두
+              꺼져도 다른 기기에서 PIN 으로 진행자 자리를 되찾는다.
+            </li>
+            <li>화면 쪽 view 에는 참가자에게 숨길 정보(정답·남의 패)를 넣지 않는다. TV 는 모두가 보는 화면이라서다.</li>
+            <li>기존 한 화면 게임은 서버 없이 지금처럼 브라우저 안에서 돈다.</li>
+          </ul>
+        </section>
+
+        <section id="folders">
+          <h2><span class="num">4</span>폴더 구조</h2>
+          <p>npm workspaces 로 나눈다.</p>
+          <pre><code>apps/
+  web/            React 앱(지금 src/ 를 옮김). 경로: / (한 화면), /host, /tv/:code, /join/:code
+  server/         Worker + Room Durable Object (wrangler)
+packages/
+  engine/         게임 로직. DOM·window 없음. 무작위 함수를 밖에서 받음
+    &lt;game&gt;/       sim.ts(계산), meta.ts(이름·규칙)
+  protocol/       메시지 타입, 입력 검증, 프로토콜 버전</code></pre>
+          <ul>
+            <li>
+              화면 쪽 게임 코드는 <code>apps/web/src/games/&lt;game&gt;/</code> 에 남는다. 게임마다
+              <code>Display</code>(TV 연출)와, 단체 게임이면 <code>Controller</code>(폰 입력)를 둔다.
+            </li>
+            <li>게임과 역할별로 dynamic import 로 나눈다. 참가자 폰은 그 게임의 Controller 묶음만 받는다.</li>
+            <li>
+              <code>.gitignore</code> 는 끝 슬래시 없는 <code>node_modules</code> 로 바꾼다. 모든 깊이의
+              폴더·파일·링크를 무시하므로, workspace junction 이 추적 링크로 올라가는 일을 막는다.
+            </li>
+          </ul>
+        </section>
+
+        <section id="contract">
+          <h2><span class="num">5</span>게임 계약</h2>
+          <p>게임은 두 종류다. 둘 다 같은 옵션을 받는다.</p>
+          <pre><code>interface GameOpt {
+  /** 내기: 개인 등수 또는 팀 등수 */
+  bet: { scope: 'player' | 'team'; target: number | 'last' };
+}</code></pre>
+          <p>
+            엔진의 연출 판단(돌림판의 결정 라운드, 각 화면의 당첨 알림)은 <code>bet</code> 을 본다. 팀 내기면 "그 팀의
+            순위가 정해지는 순간"이 기준이 된다.
+          </p>
+
+          <div class="two">
+            <div class="box" id="replay">
+              <h3>
+                <svg class="ic"><use href="#i-dices" /></svg>운에 맡기는 게임 (Replay)
+              </h3>
+              <p>달리기·구슬·사다리·씨름판·돌림판처럼 참가자 입력이 없는 게임. 결과를 미리 계산해 영상처럼 재생한다.</p>
+              <pre><code>interface ReplayGame {
+  meta: GameMeta;
+  /** dt 를 고정해 끝까지 돌리고 연출에 필요한 것을 기록 */
+  simulate(players: PlayerRef[], opt: GameOpt,
+           rng: Rng): Timeline;
+}
+
+interface Timeline {
+  duration: number;                 // 초
+  events: { t: number; e: GameEvent }[];
+  /** 위치가 있는 게임: 60Hz, int16 양자화. TV 에만 보낸다 */
+  tracks?: { hz: number; data: Int16Array };
+  ranking: RankEntry[];
+}</code></pre>
+            </div>
+            <div class="box" id="party">
+              <h3>
+                <svg class="ic"><use href="#i-hand" /></svg>입력으로 겨루는 게임 (Party)
+              </h3>
+              <p>상태 S 는 서버에만 있고, 기기에는 <code>view()</code> 로 걸러진 결과만 간다.</p>
+              <pre><code>interface PartyGame&lt;S, In, View&gt; {
+  meta: GameMeta;
+  setup(ctx: { players; teams; opt: GameOpt; rng; now }): S;
+  /** sentAt: 보낸 기기가 계산한 서버 기준 시각 */
+  onInput(s: S, from: PlayerId, input: In,
+          sentAt: number, now: number): S;
+  /** 마감·라운드 전환. 다음에 깨울 시각을 돌려준다 */
+  onTimer?(s: S, now: number): { s: S; wakeAt?: number };
+  /** 보는 사람마다 다른 화면. 숨길 정보는 여기서 걸러진다 */
+  view(s: S, viewer: Viewer): View;
+  result(s: S): { players: RankEntry[]; teams?: RankEntry[] } | null;
+}</code></pre>
+            </div>
+          </div>
+
+          <h3>
+            <svg class="ic"><use href="#i-play" /></svg>Replay 한 판의 흐름
+          </h3>
+          <div class="timeline">
+            <div class="tstep">
+              <b
+                ><svg class="ic"><use href="#i-cpu" /></svg>서버: simulate</b
+              >고정 dt 로 끝까지 돌려 Timeline 을 만든다. 지금 엔진의 <code>update(dt) → events</code> 를 그대로 쓴다.
+            </div>
+            <div class="tstep">
+              <b
+                ><svg class="ic"><use href="#i-radio" /></svg>한 번에 전송</b
+              >Timeline 전체와 <code>startAt</code>(서버 시각). 재생 중 서버가 할 일은 없다.
+            </div>
+            <div class="tstep">
+              <b
+                ><svg class="ic"><use href="#i-monitor" /></svg>TV: 재생</b
+              >tracks 를 보간해 그리고, 이벤트를 정해진 시각에 연출한다.
+            </div>
+            <div class="tstep">
+              <b
+                ><svg class="ic"><use href="#i-smartphone" /></svg>폰: 내 상태</b
+              >tracks 없이 이벤트와 내 순위만 받는다. 다들 TV 를 본다.
+            </div>
+          </div>
+          <ul>
+            <li>다시 접속한 기기는 Timeline 을 다시 받아 <code>now − startAt</code> 위치부터 재생한다.</li>
+            <li>
+              참가자 입력이 없고 내기는 판 前에 정해지므로, 결과가 Timeline 에 먼저 들어 있어도 바꿀 수 있는 것이 없다.
+            </li>
+            <li>
+              tracks 를 60Hz 로 기록하는 이유: 구슬은 최대 820 px/s 라 20Hz 면 표본 사이가 약 41 px 이어서, 핀에 튕기는
+              장면이 직선 보간으로 핀을 뚫는 것처럼 보인다. 40명 × 40초(구슬 최대 시간) × 60Hz × 좌표 2개 × 2바이트 ≈
+              384 KB 로, TV 한 대에만 보내니 문제없다.
+            </li>
+            <li>
+              한 화면 모드도 같은 길을 쓴다. 브라우저 안에서 simulate 한 뒤 재생하므로 화면 코드가 하나로 유지된다.
+            </li>
+          </ul>
+
+          <h3>
+            <svg class="ic"><use href="#i-scale" /></svg>Party 게임 규칙
+          </h3>
+          <ul>
+            <li>
+              기기에는 <code>view()</code> 결과를 최대 10Hz 로 묶어 매번 통째로 보낸다. 한 연결 안에서는 메시지가 빠지지
+              않고, 재접속하면 어차피 전체를 보내므로 변경분 방식은 쓰지 않는다.
+            </li>
+            <li>
+              <strong>"누가 먼저 눌렀나"로 겨루는 게임은 만들지 않는다.</strong> 폰마다 LTE 지연이 수십 ms 씩 다르다.
+              제한 시간 안의 횟수, 정답 여부, 투표처럼 지연에 둔감한 규칙으로 짓는다.
+            </li>
+            <li>
+              <strong>마감 판정</strong>: 연타 같은 입력은 폰에서 100ms 마다 모아 <code>sentAt</code> 을 붙여 보낸다.
+              서버는 마감 뒤 1초 유예 안에 도착한 묶음 중 <code>sentAt</code> 이 마감 이전인 것을 받는다. 조작은 초당
+              횟수 상한(15)과, <code>sentAt</code> 이 서버 시각보다 앞서지 않는지로 막는다.
+            </li>
+            <li>
+              <strong>팀 점수</strong>: 팀 인원이 다르면 합계가 불공정하므로 평균(인원으로 나눈 값)으로 센다. 판 도중
+              이탈한 사람은 그 판의 인원에서 뺀다.
+            </li>
+          </ul>
+        </section>
+
+        <section id="room">
+          <h2><span class="num">6</span>방 흐름</h2>
+          <ol class="flow">
+            <li>
+              <span class="step"><b>진행자</b>방 만들기</span><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>TV</b>코드 6자 · QR · 복구 PIN</span
+              ><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>참가자</b>입장: 이름·캐릭터·개인 PIN</span
+              ><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>진행자</b>팀 나누기</span><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>진행자</b>게임 선택·내기</span
+              ><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>모두</b>판</span><svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            </li>
+            <li>
+              <span class="step"><b>TV</b>결과·누적 점수</span>
+            </li>
+          </ol>
+          <p class="loop">
+            <svg class="ic"><use href="#i-refresh-cw" /></svg>결과 뒤 "게임 선택"으로 돌아가 다음 판을 한다.
+          </p>
+          <ul>
+            <li>
+              방 하나가 행사 하나를 맡는다. 판을 여러 번 하고 팀 누적 점수를 쌓는다. 등수별 점수표는 진행자가 정한다.
+            </li>
+            <li>팀 나누기는 자동 균형 또는 끌어다 놓기로 한다.</li>
+            <li>늦게 온 사람은 진행 중인 판을 구경하다가 다음 판부터 참가한다.</li>
+            <li>
+              방은 진행자가 "방 종료"를 누르거나 마지막 활동 뒤 48시간이 지나면 지운다. 밤에 하고 다음 날 오전에 이어
+              하는 일정을 감안한 값이다.
+            </li>
+          </ul>
+        </section>
+
+        <section id="conn">
+          <h2><span class="num">7</span>연결과 재접속</h2>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>상황</th>
+                <th>처리</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-lock" /></svg> 폰 자동 잠금·앱 전환
+                </td>
+                <td>
+                  iOS 는 기본 30초에 잠긴다. 화면이 다시 보이면(<code>visibilitychange</code>·<code>pageshow</code>)
+                  응답 시간 제한을 둔 ping 을 보낸다. iOS 는 죽은 소켓을 <code>OPEN</code> 으로 남기고
+                  <code>onclose</code> 를 늦게 주므로, 응답이 없으면 강제로 다시 연결한다. 판 중에는 Wake Lock 으로
+                  화면을 켜 둔다
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-timer" /></svg> 서버가 보는 접속 여부
+                </td>
+                <td>
+                  기기는 10초마다 ping 을 보낸다. 서버는 <code>setWebSocketAutoResponse</code> 로 응답해 이 ping 때문에
+                  깨어나지 않는다. 마지막 ping 시각(<code>getWebSocketAutoResponseTimestamp</code>)이 25초를 넘으면
+                  "끊김"으로 본다
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-link" /></svg> 다른 브라우저로 열림
+                </td>
+                <td>
+                  단톡방 링크로 카카오톡 인앱이 열리면 토큰이 없다. 입장할 때 받은 개인 PIN 4자리로 자기 자리를
+                  되찾는다. PIN 을 잊었으면 진행자가 승인한다. 안드로이드 카카오톡 인앱이면 외부 브라우저로 여는 단추를
+                  보여 준다
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-layers" /></svg> 같은 토큰으로 창 두 개
+                </td>
+                <td>새 창이 이기고 옛 창에는 "다른 창에서 접속 중"을 띄운다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-crown" /></svg> 진행자 폰이 꺼짐
+                </td>
+                <td>판은 계속된다. 공동 진행자가 이어 가거나, 아무 기기에서 진행자 복구 PIN 을 넣는다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-monitor" /></svg> 화면(TV)이 꺼짐
+                </td>
+                <td>판은 계속된다. 진행자가 새 display 토큰을 발급해 다른 기기로 연다. 지금 장면부터 이어 그린다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-battery-low" /></svg> 배터리 방전·참가자 이탈
+                </td>
+                <td>판에서는 입력 없음으로 처리하고 순위표에 남긴다. 팀 평균 계산에서는 뺀다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-wifi-off" /></svg> LTE 가 약한 곳
+                </td>
+                <td>위 재접속으로 버틴다. 방 전체가 안 되면 진행자가 그 판을 한 화면 모드(TV 혼자 진행)로 바꾼다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-refresh-cw" /></svg> 서버 객체가 다시 뜸
+                </td>
+                <td>아래 「상태 저장」대로 되살린다</td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-triangle-alert" /></svg> 배포 직후 옛 탭
+                </td>
+                <td>프로토콜 버전이 다르면 새로고침을 안내한다. 행사 당일에는 배포하지 않는다</td>
+              </tr>
+            </tbody>
+          </table>
+          <ul>
+            <li>
+              <strong>시계 맞추기</strong>: 접속할 때, 다시 연결할 때, 화면이 다시 보일 때마다 ping 5번으로 RTT 가 가장
+              짧은 표본을 골라 서버 시각과의 차이를 구한다. <code>startAt</code> 은 최소 1.5초 앞으로 잡고, 늦게 받은
+              기기는 그 시점으로 건너뛰어 재생한다.
+            </li>
+            <li>
+              <strong>흔들기 권한</strong>: iOS 는 사용자 탭 안에서
+              <code>DeviceMotionEvent.requestPermission()</code> 을 불러야 한다. 입장 화면에 권한 단추를 두고,
+              거부되거나 지원하지 않으면 그 게임은 탭 입력으로 대신한다.
+            </li>
+          </ul>
+
+          <h3 id="persist">
+            <svg class="ic"><use href="#i-database" /></svg>상태 저장
+          </h3>
+          <ul>
+            <li>
+              S 가 바뀌면 dirty 표시만 하고, 최대 1초에 한 번 SQLite 에 한 행으로 쓴다. 입력마다 쓰면 연타 한 판(약
+              2.4만 메시지)으로 무료 쓰기 한도(하루 10만 행)를 몇 판 만에 다 쓴다.
+            </li>
+            <li>1초 간격이면 3시간 동안 판이 계속 돌아도 약 1만 행이다.</li>
+            <li>
+              객체가 다시 뜨면 생성자에서 <code>blockConcurrencyWhile</code> 안에서 S 를 읽은 뒤에 메시지를 받는다.
+            </li>
+          </ul>
+
+          <h3 id="alarm">
+            <svg class="ic"><use href="#i-alarm-clock" /></svg>예약(alarm) 하나로 여러 일 하기
+          </h3>
+          <p>
+            Durable Object 는 alarm 을 하나만 가진다. 다시 걸면 앞의 것이 지워진다. 그래서 방 공통 코드에 SQLite 예약 표
+            <code>(kind, at)</code> 를 두고, alarm 은 늘 가장 이른 것 하나만 건다.
+          </p>
+          <div class="mux">
+            <div class="q" aria-label="예약 표 예시">
+              <div class="hit"><span>상태 저장</span><span>+1초</span></div>
+              <div><span>끊김 판정</span><span>+25초</span></div>
+              <div><span>판 마감</span><span>+28초</span></div>
+              <div><span>방 삭제</span><span>+48시간</span></div>
+            </div>
+            <svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            <span
+              class="step"
+              style="
+                background: var(--surface-2);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 8px 12px;
+              "
+              >가장 이른 것 하나로 <code>setAlarm</code></span
+            >
+            <svg class="ic ar"><use href="#i-arrow-right" /></svg>
+            <span
+              class="step"
+              style="
+                background: var(--surface-2);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 8px 12px;
+              "
+              >깨어나면 때가 된 예약 처리 후 다음 것을 다시 건다</span
+            >
+          </div>
+          <ul>
+            <li>
+              판 안의 짧은 연출용 타이머는 setTimeout 을 써도 된다. 판 중에는 입력이 계속 와서 객체가 어차피 쉬지
+              않는다. alarm 은 놓치면 안 되는 것에만 쓴다.
+            </li>
+          </ul>
+        </section>
+
+        <section id="security">
+          <h2><span class="num">8</span>보안·데이터</h2>
+          <ul>
+            <li>계정은 없다. 방 코드는 헷갈리는 글자(0·O·1·I)를 뺀 32자 중 6자로 약 10억 가지다.</li>
+            <li>
+              횟수 제한
+              <ul>
+                <li>방 만들기: IP 기준.</li>
+                <li>
+                  입장: 없는 방 코드를 넣은 횟수 기준. 펜션 Wi-Fi(NAT)나 통신사 LTE(CGNAT)에서는 수십 명이 같은 IP 로
+                  한꺼번에 들어오므로 IP 로 막지 않는다.
+                </li>
+              </ul>
+            </li>
+            <li>진행자만 할 수 있는 동작은 진행자 토큰으로, TV 화면은 display 토큰으로 확인한다.</li>
+            <li>저장하는 것은 닉네임·캐릭터·점수·PIN 해시뿐이다.</li>
+            <li>입력은 protocol 패키지의 검증(종류·범위·빈도)을 거친 뒤에만 게임 로직에 넘긴다.</li>
+          </ul>
+        </section>
+
+        <section id="cost">
+          <h2><span class="num">9</span>비용</h2>
+          <p class="meta">무료 플랜 기준, 2026-11 Cloudflare 문서. 예상 사용량은 행사 하루, 40명, 게임 10판.</p>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>항목</th>
+                <th>무료 한도(하루)</th>
+                <th>예상 사용량</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>DO 요청</td>
+                <td data-label="무료 한도(하루)">
+                  10만 건. 받는 WebSocket 메시지는 20건 = 1건, 보내는 메시지·자동 응답 ping 은 무료
+                </td>
+                <td data-label="예상 사용량">
+                  연타 게임 1판(40명 × 100ms 묶음 × 60초 = 2.4만 메시지) ≈ 1,200건. 하루 1만 건 안쪽
+                </td>
+                <td data-label="판정">
+                  <span class="pill good"
+                    ><svg class="ic"><use href="#i-circle-check" /></svg>여유</span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <td>실행 시간</td>
+                <td data-label="무료 한도(하루)">13,000 GB-s. 쉬는 동안은 세지 않음</td>
+                <td data-label="예상 사용량">128 MB 기준 약 28시간. 하루 내내 깨어 있어도 안쪽</td>
+                <td data-label="판정">
+                  <span class="pill good"
+                    ><svg class="ic"><use href="#i-circle-check" /></svg>여유</span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <td>SQLite 쓰기</td>
+                <td data-label="무료 한도(하루)">10만 행</td>
+                <td data-label="예상 사용량">1초 간격 저장으로 3시간 ≈ 1만 행</td>
+                <td data-label="판정">
+                  <span class="pill good"
+                    ><svg class="ic"><use href="#i-circle-check" /></svg>여유</span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <td>Worker 요청</td>
+                <td data-label="무료 한도(하루)">10만 건, 정적 파일은 무료</td>
+                <td data-label="예상 사용량">페이지 접속 수백 건</td>
+                <td data-label="판정">
+                  <span class="pill good"
+                    ><svg class="ic"><use href="#i-circle-check" /></svg>여유</span
+                  >
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="test">
+          <h2><span class="num">10</span>시험</h2>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>대상</th>
+                <th>방법</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-cpu" /></svg> 엔진
+                </td>
+                <td>
+                  vitest 로 게임마다 수백 판: 순위 1..n 완전성, 멈춤 없음, 자리 편향, 같은 seed 면 같은 ranking·events.
+                  공통 계약(끝까지 돎·1..n 순위·같은 seed 같은 결과·당첨 확률 공정)은
+                  <code>src/games/engines.test.ts</code> 에 이미 있다(<code>npm test</code>)
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-gamepad-2" /></svg> 방
+                </td>
+                <td>
+                  <code>wrangler dev</code> 의 로컬 Durable Object 에 가짜 클라이언트 40개를 붙여
+                  입장·끊김·재접속·진행자 교체·alarm 예약 겹침·객체 재시작 복구를 돌린다
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <svg class="ic"><use href="#i-monitor" /></svg> 화면
+                </td>
+                <td>Playwright 로 display·host·player 세 창을 띄워 한 판을 끝까지 진행하고 폰 폭에서 찍는다</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="phases">
+          <h2><span class="num">11</span>단계</h2>
+          <table class="tbl stack">
+            <thead>
+              <tr>
+                <th>단계</th>
+                <th>내용</th>
+                <th>끝났다고 보는 기준</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>0. 전제 확인</td>
+                <td data-label="내용">방 객체 하나 + 가짜 클라이언트 40개 + 실제 폰 2대 이상(iPhone 포함, LTE)</td>
+                <td data-label="끝났다고 보는 기준">
+                  RTT 중앙값, 자동 잠금 30초 뒤 복귀 시간, 진행자 폰 종료 뒤 PIN 복구, 카카오톡 인앱 입장이
+                  수치·화면으로 남는다
+                </td>
+              </tr>
+              <tr>
+                <td>1. 구조 이전</td>
+                <td data-label="내용">
+                  workspaces 로 나누고, 엔진과 <code>engines.test.ts</code> 를 <code>packages/engine</code> 으로 옮긴다
+                </td>
+                <td data-label="끝났다고 보는 기준">한 화면 게임이 지금처럼 돌고, 엔진 시험이 통과한다</td>
+              </tr>
+              <tr>
+                <td>2. 방 서버</td>
+                <td data-label="내용">방 만들기·입장·QR·PIN·팀 나누기·재접속·세 역할·상태 저장·예약 표</td>
+                <td data-label="끝났다고 보는 기준">10절 방 시나리오 통과</td>
+              </tr>
+              <tr>
+                <td>3. 첫 단체 판</td>
+                <td data-label="내용">Party 게임 1종 + Replay 1종(간식 달리기)을 TV 에서 재생</td>
+                <td data-label="끝났다고 보는 기준">실제 인원 규모 리허설</td>
+              </tr>
+              <tr>
+                <td>4. 나머지 Replay 이전</td>
+                <td data-label="내용">남은 Replay 게임을 Timeline 재생으로 옮긴다</td>
+                <td data-label="끝났다고 보는 기준">같은 seed 면 같은 ranking·events(vitest). 화면은 눈으로 확인</td>
+              </tr>
+              <tr>
+                <td>5. 행사 진행</td>
+                <td data-label="내용">누적 점수판, 한 화면 경로만 PWA 오프라인 캐시</td>
+                <td data-label="끝났다고 보는 기준">–</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="notes">
+          <h2>
+            <span class="num"
+              ><svg class="ic"><use href="#i-info" /></svg></span
+            >참고
+          </h2>
+          <div class="callout warn">
+            <svg class="ic"><use href="#i-triangle-alert" /></svg>
+            <div><strong>확인이 필요한 것</strong>: 행사 장소의 LTE 신호, Cloudflare 계정 사용 여부.</div>
+          </div>
+          <ul>
+            <li>
+              <strong>무작위</strong>: <code>src/utils/random.ts</code> 는 <code>globalThis.crypto</code> 를 써
+              브라우저·Workers·Node 에서 같게 돈다. 모든 엔진이 무작위 함수를 생성자 인자로 받고,
+              <code>seeded(seed)</code> 로 같은 판을 다시 낼 수 있다.
+            </li>
+            <li>
+              <strong>고정 dt</strong>: 지금 화면은 프레임마다 다른 dt 를 엔진에 넘긴다. Timeline 으로 옮기면 고정 dt 가
+              되어 결과 분포가 조금 달라질 수 있으므로, 옮길 때 엔진 시험으로 분포(길이·자리 편향)를 다시 본다.
+            </li>
+            <li>
+              <strong>PWA</strong>: service worker 는 한 화면 경로만 캐시한다.
+              <code>/join</code>·<code>/host</code>·<code>/tv</code> 는 network-first 로 두어 옛 번들이 남지 않게 한다.
+            </li>
+            <li>
+              <strong>WebSocket hibernation</strong>: 쉬는 동안 연결은 유지되고 메모리 상태는 사라진다. 연결마다 붙이는
+              attachment(최대 16 KB)에는 그 연결의 역할·자리 id 만 둔다.
+            </li>
+            <li>
+              <strong>Rust 를 다시 볼 조건</strong>: 몸 수백 개 규모의 물리처럼 계산이 무거운 게임은 그 엔진만 wasm 으로
+              만든다. 인터넷이 전혀 안 되는 곳에서 해야 한다면 로컬 서버가 필요하지만, http 제약(1절)은 그대로 남는다.
+            </li>
+          </ul>
+        </section>
+
+        <footer>docs/architecture.html · 누가 쏠까</footer>
+      </main>
+    </div>
+
+    <div class="tip" id="tip" role="tooltip"></div>
+    <script>
+      // Memory chart: renderer total per screen, JS heap share drawn separately. Scale: 120 MB = full width.
+      (function () {
+        var rows = [
+          { name: '빈 페이지', js: 0, total: 21 },
+          { name: '로비', js: 3.2, total: 46 },
+          { name: '씨름판', js: 5.1, total: 102 },
+          { name: '돌림판', js: 3.8, total: 115 },
+        ];
+        var MAX = 120;
+        var host = document.getElementById('memRows');
+        var tip = document.getElementById('tip');
+        rows.forEach(function (r) {
+          var row = document.createElement('div');
+          row.className = 'row';
+          var lbl = document.createElement('div');
+          lbl.className = 'lbl';
+          lbl.textContent = r.name;
+          var track = document.createElement('div');
+          track.className = 'track';
+          var parts = [];
+          if (r.js)
+            parts.push({
+              cls: 'js',
+              v: r.js,
+              tip: r.name + ' · JS heap ' + r.js + ' MB (' + Math.round((r.js / r.total) * 100) + '%)',
+            });
+          parts.push({
+            cls: 'render',
+            v: r.total - r.js,
+            tip: r.name + ' · 그리기 등 ' + (r.total - r.js).toFixed(1) + ' MB',
+          });
+          parts.forEach(function (p, i) {
+            var s = document.createElement('div');
+            s.className = 'seg ' + p.cls + ' ' + (parts.length === 1 ? 'only' : i === 0 ? 'first' : 'last');
+            // keep the thin JS slice visible and hoverable
+            s.style.width = 'calc(' + ((p.v / MAX) * 100).toFixed(2) + '% - 0px)';
+            if (p.cls === 'js') s.style.minWidth = '4px';
+            s.tabIndex = 0;
+            s.setAttribute('aria-label', p.tip);
+            var show = function (e) {
+              var b = s.getBoundingClientRect();
+              tip.textContent = p.tip;
+              tip.style.left = (e && e.clientX ? e.clientX : b.left + b.width / 2) + 'px';
+              tip.style.top = b.top + 'px';
+              tip.classList.add('on');
+            };
+            var hide = function () {
+              tip.classList.remove('on');
+            };
+            s.addEventListener('mousemove', show);
+            s.addEventListener('mouseleave', hide);
+            s.addEventListener('focus', function () {
+              show();
+            });
+            s.addEventListener('blur', hide);
+            track.appendChild(s);
+          });
+          var val = document.createElement('span');
+          val.className = 'val';
+          val.innerHTML = r.total + ' MB' + (r.js ? ' <small>· JS ' + r.js + '</small>' : '');
+          row.appendChild(lbl);
+          row.appendChild(track);
+          row.appendChild(val);
+          host.appendChild(row);
+        });
+      })();
+
+      // Highlight the current section in the side nav
+      (function () {
+        var links = Array.prototype.slice.call(document.querySelectorAll('nav.toc a'));
+        var byId = {};
+        links.forEach(function (a) {
+          byId[a.getAttribute('href').slice(1)] = a;
+        });
+        var obs = new IntersectionObserver(
+          function (entries) {
+            entries.forEach(function (en) {
+              if (!en.isIntersecting) return;
+              links.forEach(function (a) {
+                a.removeAttribute('aria-current');
+                a.style.background = '';
+              });
+              var a = byId[en.target.id];
+              if (a) {
+                a.setAttribute('aria-current', 'true');
+                a.style.background = 'var(--accent-bg)';
+              }
+            });
+          },
+          { rootMargin: '0px 0px -70% 0px' },
+        );
+        Object.keys(byId).forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) obs.observe(el);
+        });
+      })();
+    </script>
+  </body>
+</html>

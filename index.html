@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="application-name" content="who-pays" />
+    <title>누가 쏠까 — 내기 복불복</title>
+    <meta name="description" content="미니 게임 11종 중 하나로 오늘 아이스크림·커피를 쏠 사람을 정하는 내기 게임." />
+    <meta property="og:title" content="누가 쏠까 — 내기 복불복" />
+    <meta
+      property="og:description"
+      content="미니 게임 11종 중 하나로 오늘 아이스크림·커피를 쏠 사람을 정하는 내기 게임."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+    <!-- dynamic-subset: the browser fetches only the glyph chunks on screen (~100-300 KB) instead of the whole 2 MB font -->
+    <!-- integrity pins this exact CSS; a new version needs a new hash: curl -s <url> | openssl dgst -sha384 -binary | openssl base64 -A -->
+    <link
+      rel="stylesheet"
+      crossorigin="anonymous"
+      integrity="sha384-GIdEBaqGN9mNkDkMkzMHW8EKUqtpPIe/sLj1X7DIrnc9uPtLROJgmuDlh+3rBw0j"
+      href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"
+    />
+  </head>
+  <body class="bg-amber-50/40 text-slate-800 antialiased selection:bg-amber-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

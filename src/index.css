@@ -1,0 +1,178 @@
+@import 'tailwindcss';
+
+@layer utilities {
+  /* Running bounce keyframes */
+  @keyframes run-bounce {
+    0%,
+    100% {
+      transform: translateY(0px) rotate(0deg);
+    }
+    25% {
+      transform: translateY(-5px) rotate(2deg);
+    }
+    50% {
+      transform: translateY(-1px) rotate(0deg);
+    }
+    75% {
+      transform: translateY(-6px) rotate(-2deg);
+    }
+  }
+
+  /*
+   * Front-facing jog: knees lift in turn (each foot kicks a little outward) and the arms pump in opposite
+   * directions. Rotating both arms the same way moves one hand out while the other comes in.
+   */
+  @keyframes leg-step-front {
+    0%,
+    50%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    25% {
+      transform: translateY(-5px) rotate(-12deg);
+    }
+  }
+
+  @keyframes leg-step-back {
+    0%,
+    50%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    75% {
+      transform: translateY(-5px) rotate(12deg);
+    }
+  }
+
+  @keyframes arm-pump {
+    0%,
+    100% {
+      transform: rotate(-28deg);
+    }
+    50% {
+      transform: rotate(28deg);
+    }
+  }
+
+  @keyframes dust-drift {
+    0% {
+      opacity: 0.8;
+      transform: translate(0, 0) scale(0.6);
+    }
+    100% {
+      opacity: 0;
+      transform: translate(-20px, -6px) scale(1.3);
+    }
+  }
+
+  @keyframes crown-float {
+    0%,
+    100% {
+      transform: translateY(0) rotate(-3deg);
+    }
+    50% {
+      transform: translateY(-4px) rotate(3deg);
+    }
+  }
+}
+
+.animate-run-bounce {
+  animation: run-bounce 0.32s infinite ease-in-out;
+}
+
+/* The sprite sets transform-origin inline (hip or shoulder) */
+.animate-leg-front {
+  animation: leg-step-front 0.32s infinite ease-in-out;
+}
+
+.animate-leg-back {
+  animation: leg-step-back 0.32s infinite ease-in-out;
+}
+
+.animate-arm-front,
+.animate-arm-back {
+  animation: arm-pump 0.32s infinite ease-in-out;
+}
+
+.animate-dust-1 {
+  animation: dust-drift 0.4s infinite linear;
+}
+
+.animate-dust-2 {
+  animation: dust-drift 0.4s infinite linear 0.2s;
+}
+
+.animate-crown-float {
+  animation: crown-float 1.8s infinite ease-in-out;
+}
+
+/* Custom checkered pattern for finish line */
+.checkered-pattern {
+  background-image:
+    linear-gradient(45deg, #1e293b 25%, transparent 25%), linear-gradient(-45deg, #1e293b 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1e293b 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0px;
+}
+
+/* Bet reveal impact */
+@keyframes shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(-8px, 4px);
+  }
+  40% {
+    transform: translate(7px, -5px);
+  }
+  60% {
+    transform: translate(-5px, -3px);
+  }
+  80% {
+    transform: translate(4px, 3px);
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-shake {
+  animation: shake 0.45s ease-out;
+}
+
+.animate-pop-in {
+  animation: pop-in 0.35s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shake,
+  .animate-pulse,
+  .animate-pop-in,
+  .animate-run-bounce,
+  .animate-leg-front,
+  .animate-leg-back,
+  .animate-arm-front,
+  .animate-arm-back,
+  .animate-dust-1,
+  .animate-dust-2,
+  .animate-crown-float {
+    animation: none;
+  }
+}

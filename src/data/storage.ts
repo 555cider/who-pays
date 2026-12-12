@@ -13,6 +13,14 @@ export const STORAGE_KEYS = {
   chosungRecent: 'who-pays.chosung-recent',
   chosungCount: 'who-pays.chosung-count',
   photoCount: 'who-pays.photo-count',
+  /** 'bet' (mini games deciding who pays) or 'board' (board games) */
+  mode: 'who-pays.mode',
+  boardGame: 'who-pays.board-game',
+  /** { [boardGameId]: { [optionId]: number } } */
+  boardOptions: 'who-pays.board-options',
+  boardTeamCount: 'who-pays.board-team-count',
+  /** { teams: member ids per team, manual: moved by hand since the last deal } */
+  boardSeating: 'who-pays.board-seating',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
@@ -21,7 +29,7 @@ export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];
  * Keys the app saved under its first name, moved to the keys above on the first load after the rename so nobody
  * loses their members. Delete this (and the call below) once the browsers in use have opened the app since.
  */
-const OLD_KEYS: Record<keyof typeof STORAGE_KEYS, string> = {
+const OLD_KEYS: Partial<Record<keyof typeof STORAGE_KEYS, string>> = {
   members: 'zodiac_participants_data',
   game: 'zodiac_game',
   bet: 'zodiac_bet',
@@ -35,6 +43,7 @@ const OLD_KEYS: Record<keyof typeof STORAGE_KEYS, string> = {
 function moveOldKeys(): void {
   try {
     for (const [name, oldKey] of Object.entries(OLD_KEYS)) {
+      if (!oldKey) continue;
       const old = localStorage.getItem(oldKey);
       if (old === null) continue;
       const key = STORAGE_KEYS[name as keyof typeof STORAGE_KEYS];

@@ -1,41 +1,59 @@
 import React, { useRef } from 'react';
-import { Check } from 'lucide-react';
+import { Check, Users } from 'lucide-react';
 import { GameId } from '../../types';
 import { GAMES, GAME_KIND_LABEL, GameKind } from '../../games/registry';
+import { BOARD_GAMES, BoardGameId, BoardMeta } from '../../board/registry';
 
 const GAME_KINDS: GameKind[] = ['luck', 'quiz'];
 
+interface Card<Id extends string> {
+  id: Id;
+  emoji: string;
+  name: string;
+  tagline: string;
+  /** Line under the tagline (team counts of a board game) */
+  extra?: React.ReactNode;
+}
+
 // Radio group of game cards: one tab stop, arrow keys move the selection (WAI-ARIA radio pattern)
-export const GamePicker: React.FC<{ value: GameId; onChange: (id: GameId) => void; labelledBy: string }> = ({
+function CardPicker<Id extends string>({
+  groups,
   value,
   onChange,
   labelledBy,
-}) => {
+  cols = 'grid-cols-2 md:grid-cols-3',
+}: {
+  groups: { label?: string; cards: Card<Id>[] }[];
+  value: Id;
+  onChange: (id: Id) => void;
+  labelledBy: string;
+  /** Grid columns; a count that divides the cards evenly keeps the last one from sitting alone on its row */
+  cols?: string;
+}) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const all = groups.flatMap((g) => g.cards);
 
   const handleKeyDown = (e: React.KeyboardEvent, index: number) => {
     const step =
       e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
     let next = -1;
-    if (step) next = (index + step + GAMES.length) % GAMES.length;
+    if (step) next = (index + step + all.length) % all.length;
     else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = GAMES.length - 1;
+    else if (e.key === 'End') next = all.length - 1;
     if (next < 0) return;
     e.preventDefault();
-    onChange(GAMES[next].id);
+    onChange(all[next].id);
     refs.current[next]?.focus();
   };
 
-  const kinds = GAME_KINDS.filter((k) => GAMES.some((g) => g.kind === k));
-
   return (
     <div role="radiogroup" aria-labelledby={labelledBy} className="flex flex-col gap-3 sm:gap-4">
-      {kinds.map((kind) => (
-        <div key={kind} role="group" aria-label={GAME_KIND_LABEL[kind]} className="flex flex-col gap-2">
-          {kinds.length > 1 && <p className="text-xs font-bold text-slate-500">{GAME_KIND_LABEL[kind]}</p>}
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">
-            {GAMES.map((g, i) => {
-              if (g.kind !== kind) return null;
+      {groups.map((group, gi) => (
+        <div key={group.label ?? gi} role="group" aria-label={group.label} className="flex flex-col gap-2">
+          {group.label && <p className="text-xs font-bold text-slate-500">{group.label}</p>}
+          <div className={`grid ${cols} gap-2.5 sm:gap-3`}>
+            {group.cards.map((g) => {
+              const i = all.indexOf(g);
               const checked = g.id === value;
               return (
                 <button
@@ -47,6 +65,7 @@ export const GamePicker: React.FC<{ value: GameId; onChange: (id: GameId) => voi
                   role="radio"
                   aria-checked={checked}
                   tabIndex={checked ? 0 : -1}
+                  title={g.name}
                   onClick={() => onChange(g.id)}
                   onKeyDown={(e) => handleKeyDown(e, i)}
                   className={`relative flex flex-col sm:flex-row items-start sm:items-center text-left gap-1 sm:gap-3 p-3 sm:p-4 sm:pr-9 rounded-2xl border-2 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300 ${
@@ -72,7 +91,8 @@ export const GamePicker: React.FC<{ value: GameId; onChange: (id: GameId) => voi
                     >
                       {g.name}
                     </span>
-                    <span className="text-[11px] sm:text-xs leading-snug text-slate-500">{g.tagline}</span>
+                    <span className="text-[11px] sm:text-xs leading-snug text-slate-500 break-keep">{g.tagline}</span>
+                    {g.extra}
                   </span>
                 </button>
               );
@@ -82,4 +102,40 @@ export const GamePicker: React.FC<{ value: GameId; onChange: (id: GameId) => voi
       ))}
     </div>
   );
+}
+
+/** Mini games deciding who pays, grouped by kind */
+export const GamePicker: React.FC<{ value: GameId; onChange: (id: GameId) => void; labelledBy: string }> = (props) => {
+  const kinds = GAME_KINDS.filter((k) => GAMES.some((g) => g.kind === k));
+  const groups = kinds.map((kind) => ({
+    label: kinds.length > 1 ? GAME_KIND_LABEL[kind] : undefined,
+    cards: GAMES.filter((g) => g.kind === kind) as Card<GameId>[],
+  }));
+  return <CardPicker groups={groups} {...props} />;
+};
+
+/** "2~4팀", "2·3·4·6팀", "2팀 · 혼자면 컴퓨터" */
+export function teamCountsLabel(meta: BoardMeta): string {
+  const n = meta.teamCounts;
+  const run = n.every((v, i) => i === 0 || v === n[i - 1] + 1);
+  const counts = n.length === 1 ? `${n[0]}팀` : run ? `${n[0]}~${n[n.length - 1]}팀` : `${n.join('·')}팀`;
+  return meta.minPlayers < 2 ? `${counts} · 혼자면 컴퓨터` : counts;
+}
+
+export const BoardGamePicker: React.FC<{
+  value: BoardGameId;
+  onChange: (id: BoardGameId) => void;
+  labelledBy: string;
+}> = (props) => {
+  const cards: Card<BoardGameId>[] = BOARD_GAMES.map((g) => ({
+    ...g,
+    extra: (
+      <span className="mt-0.5 flex items-center gap-1 text-[11px] sm:text-xs font-bold text-slate-600">
+        <Users className="w-3.5 h-3.5 text-slate-400" aria-hidden />
+        {teamCountsLabel(g)}
+      </span>
+    ),
+  }));
+  // Four games: 2 by 2, or one row of 4 on wide screens
+  return <CardPicker groups={[{ cards }]} cols="grid-cols-2 xl:grid-cols-4" {...props} />;
 };

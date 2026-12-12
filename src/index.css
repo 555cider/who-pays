@@ -176,3 +176,123 @@
     animation: none;
   }
 }
+
+/*
+ * Board game frame (src/board/shared/BoardFrame.tsx). One size rule for every board game:
+ * `--bu` is the frame's pixel, 1px up to a 1366×768 laptop and growing with the screen to 1.6px on a 1920×1080 TV
+ * (the smaller of the width and height ratios, so the side panel still fits the height). Tailwind's spacing and text
+ * sizes inside the frame are rebased on it, so the turn card, the team rows and the board's own labels grow together.
+ * Phones (below lg) keep 1px.
+ */
+.board-frame {
+  --bu: 1px;
+  --spacing: calc(var(--bu) * 4);
+  --text-xs: calc(var(--bu) * 12);
+  --text-sm: calc(var(--bu) * 14);
+  --text-base: calc(var(--bu) * 16);
+  --text-lg: calc(var(--bu) * 18);
+  --text-xl: calc(var(--bu) * 20);
+  --text-2xl: calc(var(--bu) * 24);
+  --text-3xl: calc(var(--bu) * 30);
+  --text-4xl: calc(var(--bu) * 36);
+  --text-5xl: calc(var(--bu) * 48);
+  /* App header above the frame: h-16 and its 1px border */
+  --frame-top: 65px;
+  --panel-w: calc(var(--bu) * 380);
+}
+
+@media (min-width: 1024px) {
+  .board-frame {
+    --bu: clamp(1px, min(1px + (100vw - 1366px) * 0.61 / 554, 1px + (100dvh - 768px) * 0.61 / 312), 2px);
+    /* Board slot height: the frame minus its padding (py-3), the top bar (h-12) and the gap (gap-3) */
+    --slot-h: calc(100dvh - var(--frame-top) - var(--spacing) * 21);
+  }
+  /* The frame is as wide as the board at full height plus the side panel; wider screens keep it centered */
+  .board-frame-inner {
+    max-width: calc(
+      (var(--slot-h) - var(--board-extra, 0px)) * var(--board-ar, 1) + var(--spacing) * 3 + var(--panel-w)
+    );
+  }
+}
+
+/* The board's area: a size container on wide screens (the board fits its width and height), width only on phones */
+.board-slot {
+  container-type: inline-size;
+}
+@media (min-width: 1024px) {
+  .board-slot {
+    container-type: size;
+  }
+}
+
+/*
+ * The board at the largest size its slot allows. `--board-ar` is the board's width / height, `--board-extra` the
+ * fixed-height rows it stacks above or below (a caption line). On phones the board takes the width, or less when the
+ * game keeps controls under it in view (`--board-phone-h`, the most the board and its rows may take).
+ * The board inside can size from `100cqw` (this box's width).
+ */
+.board-fit {
+  container-type: inline-size;
+  width: min(100cqw, (var(--board-phone-h, 100svh) - var(--board-extra, 0px)) * var(--board-ar, 1));
+}
+@media (min-width: 1024px) {
+  .board-fit {
+    width: min(100cqw, (100cqh - var(--board-extra, 0px)) * var(--board-ar, 1));
+  }
+}
+
+/*
+ * The surface a game marks with `board-surface` gets a ring in the color of the team to move (`--turn-color`). It is
+ * drawn in the gaps around the board slot (gap-3 and the frame padding are wider than the ring).
+ */
+.board-surface {
+  outline: calc(var(--bu) * 4) solid var(--turn-color, transparent);
+  outline-offset: calc(var(--bu) * 3);
+  transition: outline-color 0.3s;
+}
+
+/*
+ * A side panel block that takes the height left under the others (a log): `.panel-rest-rows` drops the rows that do
+ * not fit whole (they wrap into a clipped second column), and the block goes when not even a row fits.
+ */
+.panel-rest {
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  /* The query below measures in em of this box: the frame's text size, so the cut-off scales with --bu */
+  font-size: var(--text-base);
+}
+.panel-rest-rows {
+  min-height: 0;
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+.panel-rest-rows > * {
+  width: 100%;
+}
+/* Title (about 1.8em) plus one whole row (h-8, 2em) */
+@container (max-height: 4.25em) {
+  .panel-rest > * {
+    display: none;
+  }
+}
+
+/* The move just played: a two-tone ring about 40% of the stone, readable on black, white and every team color */
+.last-move-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 40%;
+  height: 40%;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  border: max(2px, calc(var(--bu) * 3)) solid #fff;
+  box-shadow:
+    0 0 0 max(1.5px, calc(var(--bu) * 2)) #0f172a,
+    inset 0 0 0 max(1.5px, calc(var(--bu) * 2)) #0f172a;
+  pointer-events: none;
+  z-index: 2;
+}

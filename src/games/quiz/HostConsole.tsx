@@ -21,6 +21,7 @@ import { useLatest } from '../shared/hooks';
 const PHASE_CAPTION: Record<string, string> = {
   interlude: '다음 문제 정답',
   question: '정답',
+  judge: '정답 공개 중 · 맞힌 사람 선택',
   reveal: '정답 공개 중',
   'tiebreak-intro': '연장전 안내 중',
   done: '퀴즈 끝',
@@ -148,9 +149,12 @@ export const HostConsole: React.FC = () => {
   }
 
   const asking = !lost && s.started && s.phase === 'question';
+  // The main window showed the answer without this window's help; pick who got it
+  const judging = !lost && s.started && s.phase === 'judge';
+  const out = s.phase === 'reveal' || s.phase === 'judge';
   const showAnswer = !!s.answer && s.phase !== 'done' && s.phase !== 'tiebreak-intro';
   // On reveal the answer is on the TV anyway
-  const covered = showAnswer && !peek && s.phase !== 'reveal';
+  const covered = showAnswer && !peek && !out;
 
   return (
     <main className="min-h-screen bg-stone-900 text-white p-3 sm:p-5 flex flex-col gap-3">
@@ -177,7 +181,7 @@ export const HostConsole: React.FC = () => {
       <section
         aria-label="정답"
         className={`rounded-2xl p-4 sm:p-5 flex flex-col gap-2 border-2 ${
-          s.phase === 'reveal' ? 'bg-stone-800 border-stone-600' : 'bg-amber-400 border-amber-300 text-stone-900'
+          out ? 'bg-stone-800 border-stone-600' : 'bg-amber-400 border-amber-300 text-stone-900'
         }`}
       >
         <div className="flex items-center justify-between gap-2 text-sm font-black">
@@ -185,7 +189,7 @@ export const HostConsole: React.FC = () => {
             {PHASE_CAPTION[s.phase]}
             {s.label && (
               <span
-                className={`px-2 py-0.5 rounded-full text-xs ${s.phase === 'reveal' ? 'bg-stone-700 text-stone-200' : 'bg-stone-900/10'}`}
+                className={`px-2 py-0.5 rounded-full text-xs ${out ? 'bg-stone-700 text-stone-200' : 'bg-stone-900/10'}`}
               >
                 {s.label}
               </span>
@@ -197,7 +201,7 @@ export const HostConsole: React.FC = () => {
                 {s.tiebreak ? '연장 문제' : `지금 ${s.points}점`} · {s.secsLeft}초
               </span>
             )}
-            {peek && s.phase !== 'reveal' && showAnswer && (
+            {peek && !out && showAnswer && (
               <button
                 type="button"
                 onClick={() => setPeek(false)}
@@ -232,7 +236,7 @@ export const HostConsole: React.FC = () => {
         )}
         {showAnswer && !covered && s.hint && (
           <p
-            className={`flex items-start gap-1.5 text-sm font-bold break-keep ${s.phase === 'reveal' ? 'text-stone-300' : 'text-stone-800'}`}
+            className={`flex items-start gap-1.5 text-sm font-bold break-keep ${out ? 'text-stone-300' : 'text-stone-800'}`}
           >
             <Lightbulb className="w-4 h-4 mt-0.5 shrink-0" aria-hidden />
             마지막 단계 힌트: {s.hint}
@@ -245,15 +249,15 @@ export const HostConsole: React.FC = () => {
 
       {/* controls */}
       <div className="flex gap-2">
-        {s.phase === 'question' ? (
+        {s.phase === 'question' || s.phase === 'judge' ? (
           <button
             type="button"
             onClick={() => send('skip')}
-            disabled={!asking}
+            disabled={!asking && !judging}
             className="flex-1 flex items-center justify-center gap-1.5 min-h-12 rounded-xl bg-stone-700 font-black hover:bg-stone-600 disabled:opacity-40 cursor-pointer"
           >
-            <SkipForward className="w-4 h-4" aria-hidden />
-            패스
+            {judging ? <X className="w-4 h-4" aria-hidden /> : <SkipForward className="w-4 h-4" aria-hidden />}
+            {judging ? '아무도 못 맞힘' : '패스'}
           </button>
         ) : (
           <button
@@ -301,6 +305,7 @@ export const HostConsole: React.FC = () => {
                 <span className="block font-black truncate">{p.name}</span>
                 <span className="block text-xs text-stone-400 tabular-nums">
                   {p.score}점 · {p.rank}위{off ? ' · 연장 대상 아님' : ''}
+                  {p.locked && !asking && <span className="text-rose-300 font-bold"> · 오답</span>}
                   {p.danger && <span className="text-rose-400 font-bold"> · 위기</span>}
                 </span>
               </span>
@@ -328,7 +333,7 @@ export const HostConsole: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => send('award', p.id)}
-                    disabled={!asking || off}
+                    disabled={!(asking || (judging && !p.locked)) || off}
                     aria-label={`${p.name} 정답`}
                     className="flex items-center gap-1 min-h-11 px-4 rounded-lg bg-emerald-500 text-sm font-black text-stone-950 hover:bg-emerald-400 disabled:opacity-30 cursor-pointer disabled:cursor-default"
                   >

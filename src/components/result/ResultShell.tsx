@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import html2canvas from 'html2canvas-pro';
-import { Check, Copy, Download, Image as ImageIcon, RotateCcw, Settings2, X } from 'lucide-react';
+import { Check, Copy, Download, Image as ImageIcon, RotateCcw, Settings2, Shuffle, X } from 'lucide-react';
 import { APP_NAME } from '../../brand';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { isTv } from '../../utils/tv';
+import type { BetGroup } from '../../utils/bet';
+
+/** 재경기 and 다른 게임 ignore key presses this long after 재경기 takes the focus */
+const REPLAY_KEY_GUARD_MS = 800;
+
+const OUTLINE_BUTTON =
+  'flex items-center justify-center gap-2 px-2 sm:px-4 py-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-xl font-bold text-sm whitespace-nowrap active:scale-95 transition-all cursor-pointer';
 
 const dateLabel = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric' });
 
@@ -26,13 +36,40 @@ interface ResultShellProps {
   onPlayAgain: () => void;
   changeTitle: string;
   onChangeSettings: () => void;
+  /** 다른 게임 between 설정 변경 and 재경기: another game with the same players and bet */
+  onOtherGame?: () => void;
+  otherTitle?: string;
+  /** No other game fits: 다른 게임 stays in its place (the bar does not shift), disabled with this as its tooltip */
+  otherDisabledTitle?: string;
+  /** Panel beside the card on wide screens (lg and the TV), left out of the shared image */
+  aside?: React.ReactNode;
   /** Overlays on top (the bet reveal) */
   children?: React.ReactNode;
+  /** An overlay in `children` holds the keys (재경기 takes focus once it is gone) and hides the action bar under it */
+  overlayOpen?: boolean;
+  /** 「QR 공유」 for the share row; the TV shows the row with this button alone */
+  qrShare?: React.ReactNode;
+  /** A result opened from a link (ReceivedResult): no share row or replay bar, these around the card instead */
+  received?: ReceivedParts;
+}
+
+export interface ReceivedParts {
+  /** When the game ended (the card's date) */
+  at: number;
+  /** The ranks that paid, as carried by the link */
+  group: BetGroup;
+  /** Above the card */
+  banner: React.ReactNode;
+  /** Under the card */
+  after: React.ReactNode;
+  /** In place of the replay bar; `card` is the element the image is made from */
+  bar: (card: React.RefObject<HTMLDivElement | null>) => React.ReactNode;
 }
 
 /**
  * Frame of every result screen: the card that becomes the shared image, image and text sharing, and the sticky
- * 설정 변경 / 재경기 bar.
+ * 설정 변경 / (다른 게임) / 재경기 bar. The TV app leaves sharing out (no clipboard, files or share sheet there);
+ * 재경기 takes the focus, so the remote's next press plays again.
  */
 export const ResultShell: React.FC<ResultShellProps> = ({
   headline,
@@ -48,7 +85,14 @@ export const ResultShell: React.FC<ResultShellProps> = ({
   onPlayAgain,
   changeTitle,
   onChangeSettings,
+  onOtherGame,
+  otherTitle,
+  otherDisabledTitle,
+  aside,
   children,
+  overlayOpen = false,
+  qrShare,
+  received,
 }) => {
   const [copied, setCopied] = useState(false);
   const [copiedImage, setCopiedImage] = useState(false);
@@ -60,6 +104,60 @@ export const ResultShell: React.FC<ResultShellProps> = ({
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
 
   const captureRef = useRef<HTMLDivElement>(null);
+  const playAgainRef = useRef<HTMLButtonElement>(null);
+  const imageBoxRef = useRef<HTMLDivElement>(null);
+  const imageOpen = isImageModalOpen && !!capturedImageUrl;
+  useBackLayer(imageOpen, () => setIsImageModalOpen(false));
+  useDialogFocus(imageBoxRef, imageOpen);
+  // 재경기 gets the focus once the reveal is gone, but takes no key press for a moment: the press (or a held key)
+  // that skipped the reveal or opened this screen must not start the next round before anyone has seen who pays
+  const focusedAt = useRef(0);
+  useEffect(() => {
+    if (overlayOpen) return;
+    focusedAt.current = performance.now();
+    playAgainRef.current?.focus({ preventScroll: true });
+  }, [overlayOpen]);
+  const guarded = (action: () => void) => (e: React.MouseEvent) => {
+    // detail 0: a key press (Enter·remote OK), not a pointer
+    if (e.detail === 0 && performance.now() - focusedAt.current < REPLAY_KEY_GUARD_MS) return;
+    action();
+  };
+  const noHeldEnter = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && e.repeat) e.preventDefault();
+  };
+  // TV keys in the bar. Left·right stay among its buttons (the page-wide arrows prefer page content, and the ranking
+  // box beside would take them). Up goes to the card's own button (`data-result-up`: 빼고 재경기), scrolled clear of
+  // the bar and the header (the page may have been scrolled down through the ranking); without one, to the ranking
+  // box (focusable there), scrolled in. From either the arrows go on through the page as with any text taller than
+  // the screen.
+  const rankingRef = useRef<HTMLDivElement>(null);
+  const headerBottom = () => (document.querySelector('header')?.getBoundingClientRect().bottom ?? 0) + 12;
+  const barKeys = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (!isTv || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      buttons[buttons.indexOf(e.target as HTMLButtonElement) + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+      return;
+    }
+    if (e.key !== 'ArrowUp') return;
+    const up = captureRef.current?.querySelector<HTMLElement>('[data-result-up]');
+    if (up) {
+      e.preventDefault();
+      up.focus({ preventScroll: true });
+      const barTop = e.currentTarget.getBoundingClientRect().top - 12;
+      const r = up.getBoundingClientRect();
+      const top = headerBottom();
+      if (r.top < top) scrollBy(0, r.top - top);
+      else if (r.bottom > barTop) scrollBy(0, r.bottom - barTop);
+      return;
+    }
+    const box = rankingRef.current;
+    if (!box) return;
+    e.preventDefault();
+    box.focus({ preventScroll: true });
+    scrollBy(0, box.getBoundingClientRect().top - headerBottom());
+  };
 
   useEffect(() => {
     if (!isImageModalOpen) return;
@@ -134,7 +232,12 @@ export const ResultShell: React.FC<ResultShellProps> = ({
   };
 
   return (
-    <div className="max-w-3xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-32">
+    <div
+      className={`max-w-3xl w-full mx-auto px-4 sm:px-6 pt-5 sm:pt-7 pb-32 ${
+        aside ? 'lg:max-w-6xl lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6 lg:items-start' : ''
+      }`}
+    >
+      {received?.banner}
       <div ref={captureRef} className="p-4 sm:p-6 bg-amber-50 rounded-3xl border border-amber-200 flex flex-col gap-5">
         <p className="text-center text-xs sm:text-sm font-bold text-amber-900">{headline}</p>
 
@@ -142,13 +245,23 @@ export const ResultShell: React.FC<ResultShellProps> = ({
         {afterHero}
 
         {/* Share actions: inside the card for layout, left out of the captured image */}
-        <div data-html2canvas-ignore className="flex flex-col items-center gap-1.5">
-          <div className="grid grid-cols-2 gap-2 w-full max-w-sm">
+        <div
+          data-html2canvas-ignore
+          className={received || (isTv && !qrShare) ? 'hidden' : 'flex flex-col items-center gap-1.5'}
+        >
+          <div
+            // Three buttons on a phone: labels only, so none wraps to two lines
+            className={
+              isTv
+                ? 'flex'
+                : `grid gap-2 w-full ${qrShare ? 'grid-cols-3 max-w-md max-sm:[&_svg]:hidden' : 'grid-cols-2 max-w-sm'}`
+            }
+          >
             <button
               onClick={handleGenerateImage}
               disabled={isCapturing}
               title="결과 이미지 생성"
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-300 text-slate-800 rounded-xl font-bold text-sm transition-colors cursor-pointer"
+              className={`${isTv ? 'hidden' : 'flex'} items-center justify-center gap-1.5 px-3 py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 border border-slate-300 text-slate-800 rounded-xl font-bold text-sm transition-colors cursor-pointer`}
             >
               <ImageIcon className="w-4 h-4 text-slate-500" aria-hidden />
               <span>{isCapturing ? '이미지 만드는 중' : '이미지 공유'}</span>
@@ -157,7 +270,7 @@ export const ResultShell: React.FC<ResultShellProps> = ({
               onClick={handleCopyResults}
               disabled={!text}
               title={text ? '결과 텍스트 복사' : '복사할 결과 없음'}
-              className="flex items-center justify-center gap-1.5 px-3 py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed border border-slate-300 text-slate-800 rounded-xl font-bold text-sm transition-colors cursor-pointer"
+              className={`${isTv ? 'hidden' : 'flex'} items-center justify-center gap-1.5 px-3 py-2.5 bg-white hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed border border-slate-300 text-slate-800 rounded-xl font-bold text-sm transition-colors cursor-pointer`}
             >
               {copied ? (
                 <>
@@ -171,6 +284,7 @@ export const ResultShell: React.FC<ResultShellProps> = ({
                 </>
               )}
             </button>
+            {qrShare}
           </div>
           {captureFailed && (
             <p role="alert" className="text-xs font-semibold text-rose-600">
@@ -184,7 +298,12 @@ export const ResultShell: React.FC<ResultShellProps> = ({
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-amber-200/80 overflow-hidden">
+        <div
+          ref={rankingRef}
+          tabIndex={isTv ? 0 : undefined}
+          aria-label={isTv ? rankingTitle : undefined}
+          className="bg-white rounded-2xl border border-amber-200/80 overflow-hidden"
+        >
           <h3 className="px-4 sm:px-5 py-3 border-b border-amber-100 text-sm font-extrabold text-slate-900">
             {rankingTitle}
           </h3>
@@ -193,32 +312,61 @@ export const ResultShell: React.FC<ResultShellProps> = ({
         {afterRanking}
 
         <p className="text-center text-[11px] font-semibold text-amber-800/70">
-          {APP_NAME} · {dateLabel.format(new Date())}
+          {APP_NAME} · {dateLabel.format(received ? new Date(received.at) : new Date())}
         </p>
       </div>
 
+      {/* data-result-aside: the TV layout (index.css) moves its sticky top under the header inside the safe area */}
+      {aside && (
+        <aside data-result-aside className="hidden lg:block lg:sticky lg:top-[84px]">
+          {aside}
+        </aside>
+      )}
+
       {/* Sticky next-game actions */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-3 shadow-lg">
-        <div className="max-w-xl mx-auto grid grid-cols-[2fr_3fr] gap-2.5">
-          <button
-            onClick={onChangeSettings}
-            title={changeTitle}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 rounded-xl font-bold text-sm active:scale-95 transition-all cursor-pointer"
-          >
-            <Settings2 className="w-4 h-4 text-slate-500" aria-hidden />
+      <div
+        data-result-bar
+        onKeyDown={barKeys}
+        // See-through under the reveal (it showed through the dimmed overlay as a dark patch); opacity, not visibility:
+        // a just-unhidden button can't take the focus in the TV WebView, and 재경기 takes it as the reveal closes
+        className={`fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-3 shadow-lg ${overlayOpen ? 'opacity-0 pointer-events-none' : ''} ${received ? 'hidden' : ''}`}
+      >
+        <div
+          className={`mx-auto grid gap-2 sm:gap-2.5 ${
+            onOtherGame ? 'max-w-[672px] grid-cols-[1fr_1fr_1.5fr]' : 'max-w-xl grid-cols-[2fr_3fr]'
+          }`}
+        >
+          <button onClick={onChangeSettings} title={changeTitle} className={OUTLINE_BUTTON}>
+            <Settings2 className={`w-4 h-4 text-slate-500 ${onOtherGame ? 'hidden sm:block' : ''}`} aria-hidden />
             <span>설정 변경</span>
           </button>
+          {onOtherGame && (
+            <button
+              onClick={guarded(onOtherGame)}
+              onKeyDown={noHeldEnter}
+              disabled={!!otherDisabledTitle}
+              title={otherDisabledTitle ?? otherTitle}
+              className={`${OUTLINE_BUTTON} disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white disabled:active:scale-100`}
+            >
+              <Shuffle className="hidden sm:block w-4 h-4 text-slate-500" aria-hidden />
+              <span>다른 게임</span>
+            </button>
+          )}
           <button
-            onClick={onPlayAgain}
+            ref={playAgainRef}
+            onClick={guarded(onPlayAgain)}
+            onKeyDown={noHeldEnter}
             title={playAgainTitle}
-            className="flex items-center justify-center gap-2 px-4 py-3 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white rounded-xl font-black text-sm sm:text-base shadow-md active:scale-95 transition-all cursor-pointer"
+            className="flex items-center justify-center gap-2 px-3 sm:px-4 py-3 bg-gradient-to-r from-amber-700 to-orange-700 hover:from-amber-800 hover:to-orange-800 text-white rounded-xl font-black text-sm sm:text-base whitespace-nowrap shadow-md active:scale-95 transition-all cursor-pointer"
           >
-            <RotateCcw className="w-4 h-4" aria-hidden />
+            <RotateCcw className={`w-4 h-4 ${onOtherGame ? 'hidden sm:block' : ''}`} aria-hidden />
             <span>{playAgainLabel}</span>
           </button>
         </div>
       </div>
 
+      {received?.after}
+      {received?.bar(captureRef)}
       {children}
 
       {/* Result image preview */}
@@ -228,6 +376,7 @@ export const ResultShell: React.FC<ResultShellProps> = ({
           onClick={() => setIsImageModalOpen(false)}
         >
           <div
+            ref={imageBoxRef}
             role="dialog"
             aria-modal="true"
             aria-label="결과 이미지"

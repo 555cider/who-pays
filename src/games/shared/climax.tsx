@@ -3,6 +3,7 @@ import { Camera, HeartPulse, Siren } from 'lucide-react';
 import { sound } from '../../utils/sound';
 import { prefersReducedMotion } from '../../utils/motion';
 import { josa } from '../../utils/josa';
+import { groupWord } from '../../data/betItems';
 import { useLatest } from './hooks';
 import { useTimers } from './GameShell';
 
@@ -13,14 +14,16 @@ import { useTimers } from './GameShell';
  */
 
 /**
- * Which arrival (1-based) settles the bet rank `t` among `n` players.
- * The t-th arrival takes rank t, except for 꼴등: once n-1 have arrived the one left is last.
+ * Which arrival (1-based) settles who holds the bet ranks `t` … `t+count-1` among `n` players.
+ * The group's last rank is settled by that arrival, except for a group of the last ones: once everyone before them
+ * has arrived, the ones left are it (꼴등: n-1 arrivals).
  * 0 = nothing to decide (a single player).
  */
-export function decisiveArrival(n: number, t: number): number {
+export function decisiveArrival(n: number, t: number, count = 1): number {
   if (n <= 1) return 0;
   const target = Math.min(n, Math.max(1, Math.round(t)));
-  return target >= n ? n - 1 : target;
+  const end = Math.min(n, target + Math.max(1, count) - 1);
+  return end >= n ? Math.max(1, target - 1) : end;
 }
 
 /** Caption shown while the deciding moment builds up, during the photo check and with the verdict */
@@ -43,10 +46,10 @@ function after(ms: number, fn: () => void) {
 }
 
 export const climaxSfx = {
-  /** One heartbeat (lub-dub) */
+  /** One heartbeat (lub-dub); it beats all through the final, so it leaves the music level alone */
   heartbeat() {
-    sound.playThud(0.55);
-    after(160, () => sound.playThud(0.35));
+    sound.playThud(0.55, false);
+    after(160, () => sound.playThud(0.35, false));
   },
   /** Camera shutter for the photo finish */
   shutter() {
@@ -70,8 +73,10 @@ type ArrivalStage = 'none' | 'build' | 'photo' | 'verdict' | 'done';
 interface ArrivalClimaxOptions<R> {
   /** Players in the game */
   n: number;
-  /** Bet rank, 1..n */
+  /** First bet rank, 1..n */
   target: number;
+  /** Bet ranks from `target` on (several winners); default 1 */
+  count?: number;
   idOf: (r: R) => string;
   nameOf: (r: R) => string;
   isFinished: (r: R) => boolean;
@@ -105,8 +110,8 @@ interface ArrivalClimaxOptions<R> {
  *   const dtScale = c.timeScale(ts, dt);    // slow motion
  *   for (const r of newlyFinished) c.arrive(ts, r, allRunners);   // the deciding arrival → photo
  *
- * Renders read `stage`, `caption`, `contenders`, `flashKey` and `lockedId` (the bet rank holder, set at the
- * verdict or by `lock`). Delayed climax notes are cut on unmount.
+ * Renders read `stage`, `caption`, `contenders`, `flashKey` and `lockedIds` (the bet rank holders, set at the
+ * verdict or by `lock`; `lockedId` is the first). Delayed climax notes are cut on unmount.
  */
 export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
   const opts = useLatest(options);
@@ -115,7 +120,7 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
   const [caption, setCaption] = useState<ClimaxInfo | null>(null);
   const [contenders, setContenders] = useState<string[]>([]);
   const [flashKey, setFlashKey] = useState(0);
-  const [lockedId, setLockedId] = useState('');
+  const [lockedIds, setLockedIds] = useState<string[]>([]);
 
   useEffect(() => () => climaxSfx.cancel(), []);
 
@@ -128,34 +133,40 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
       nextBeat: 0,
       buildAt: 0,
       crew: [] as string[],
-      pendingLock: '',
+      pendingLocks: [] as string[],
       pendingVerdict: null as ClimaxInfo | null,
-      lockedId: '',
+      lockedIds: [] as string[],
     };
     const go = (s: ArrivalStage) => {
       m.stage = s;
       setStage(s);
     };
-    const lastBet = () => opts.current.target >= opts.current.n;
+    const count = () => Math.max(1, opts.current.count ?? 1);
+    const lastBet = () => opts.current.target + count() - 1 >= opts.current.n;
+    const word = () => groupWord(opts.current.target, count(), opts.current.n);
+    const setLocks = (ids: string[]) => {
+      m.lockedIds = ids;
+      setLockedIds(ids);
+    };
     const api = {
       /** The loop's current stage (a call, so checks after `arrive` see the change) */
       is(s: ArrivalStage) {
         return m.stage === s;
       },
-      get lockedId() {
-        return m.lockedId;
+      /** The bet rank holders once known (several winners: all of them) */
+      get lockedIds() {
+        return m.lockedIds;
       },
       /** Contenders in the deciding moment (ids), also while the photo is checked */
       get crew() {
         return m.crew;
       },
       get decisive() {
-        return decisiveArrival(opts.current.n, opts.current.target);
+        return decisiveArrival(opts.current.n, opts.current.target, count());
       },
       /** Mark the bet rank holder now (a lone runner, where nothing is decided) */
       lock(id: string) {
-        m.lockedId = id;
-        setLockedId(id);
+        setLocks([id]);
       },
       /** Photo freeze: 'hold' while frozen, 'verdict' on the frame the verdict lands, else null */
       photoStep(ts: number): 'hold' | 'verdict' | null {
@@ -163,7 +174,7 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
         if (ts < m.frozenUntil) return 'hold';
         go('verdict');
         setCaption(m.pendingVerdict);
-        api.lock(m.pendingLock);
+        setLocks(m.pendingLocks);
         sound.playBusted();
         if (opts.current.snapOnVerdict) m.timeScale = 1;
         later(() => {
@@ -196,7 +207,7 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
           setContenders(next);
           setCaption({
             stage: 'build',
-            title: lastBet() ? '꼴등 탈출 승부!' : o.target === 1 ? '1등 결정 직전!' : `${o.target}등 결정 직전!`,
+            title: lastBet() ? `${word()} 탈출 승부!` : `${word()} 결정 직전!`,
             sub: [front, chaser].map(o.nameOf).join(' vs '),
           });
         }
@@ -221,21 +232,31 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
         const rest = all.filter((x) => !o.isFinished(x)).sort((a, b) => o.aheadOf(b) - o.aheadOf(a));
         const runnerUp = all.find((x) => o.orderOf(x) === decisive + 1) ?? rest[0];
         const close = runnerUp ? o.isClose(runnerUp) : false;
+        const names = (xs: readonly R[]) => xs.map(o.nameOf).join('·');
         if (lastBet()) {
-          // the one left behind is last, even if it crossed in this same frame
-          const left = rest[0] ?? all.find((x) => o.orderOf(x) === o.n);
-          m.pendingLock = left ? o.idOf(left) : '';
+          // the ones left behind are the last ones, even those that crossed in this same frame
+          const after = all
+            .filter((x) => (o.orderOf(x) ?? 0) > decisive)
+            .sort((a, b) => (o.orderOf(a) ?? 0) - (o.orderOf(b) ?? 0));
+          const left = [...rest, ...after].slice(0, count());
+          m.pendingLocks = left.map(o.idOf);
           m.pendingVerdict = {
             stage: 'verdict',
-            title: `${left ? o.nameOf(left) : ''} 꼴등 확정!`,
+            title: `${names(left)} ${word()} 확정!`,
             sub: `${o.nameOf(r)} ${close ? '간발의 차로 ' : ''}탈출`,
           };
         } else {
-          m.pendingLock = o.idOf(r);
+          const group = all
+            .filter((x) => {
+              const order = o.orderOf(x);
+              return order !== undefined && order >= o.target && order <= decisive;
+            })
+            .sort((a, b) => (o.orderOf(a) ?? 0) - (o.orderOf(b) ?? 0));
+          m.pendingLocks = group.map(o.idOf);
           const upName = runnerUp ? o.nameOf(runnerUp) : '';
           m.pendingVerdict = {
             stage: 'verdict',
-            title: `${o.nameOf(r)} ${o.target}등 확정!`,
+            title: `${names(group)} ${word()} 확정!`,
             sub: close && runnerUp ? `${upName}${josa(upName, '과', '와')} 간발의 차` : undefined,
           };
         }
@@ -255,7 +276,7 @@ export function useArrivalClimax<R>(options: ArrivalClimaxOptions<R>) {
   const ctl = useRef<ReturnType<typeof makeController> | null>(null);
   if (!ctl.current) ctl.current = makeController();
 
-  return { stage, caption, contenders, flashKey, lockedId, ctl: ctl.current };
+  return { stage, caption, contenders, flashKey, lockedIds, lockedId: lockedIds[0] ?? '', ctl: ctl.current };
 }
 
 /** Big caption pinned to the top of the play area. `data-climax` marks it for screenshots/tests. */

@@ -1,21 +1,32 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isTyping } from '../../utils/dom';
+import { isGamePaused } from '../../utils/pause';
 import confetti from 'canvas-confetti';
-import { ChevronRight, Flame, Keyboard, SkipForward, Undo2 } from 'lucide-react';
+import { ChevronRight, Eye, Flame, Keyboard, SkipForward, Undo2, X } from 'lucide-react';
 import { GameViewProps, GameResult } from '../../types';
 import { rankWord } from '../../data/betItems';
 import { prefersReducedMotion } from '../../utils/motion';
 import { GameMeta } from '../meta';
+import type { GameId } from '../registry';
 import { DangerPill, GameShell, useCountdown, useTimers } from '../shared/GameShell';
 import { celebrate, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
 import { QuizGame } from './engine';
-import { HostAction, HostState, useHostLinkMain } from './hostLink';
+import { HostAction, HostState, useHostLinkMain, useHostWindowOpen } from './hostLink';
 import { HostWindowButton } from './HostWindowButton';
-import { QuizFinalCard, QuizInterludeCard, QuizRevealBanner, QuizStageBar, QuizTiebreakCard } from './QuizCards';
+import {
+  QuizFinalCard,
+  QuizInterludeCard,
+  QuizJudgeBanner,
+  QuizRevealBanner,
+  QuizStageBar,
+  QuizTiebreakCard,
+} from './QuizCards';
 import { QuizChip, QuizChipFx, QuizScoreboard } from './QuizScoreboard';
+import { QuizBurst, QuizSign } from './QuizSign';
 import { quizSfx } from './sfx';
-import { QuizEvent, QuizPhase, QuizQuestion, QuizReveal, QuizTiming } from './types';
+import { QuizEvent, QuizJudgeReason, QuizPhase, QuizQuestion, QuizReveal, QuizTiming } from './types';
 import { emojiOf } from '../../data/roster';
+import { isTv } from '../../utils/tv';
 
 /** What a game draws in the middle of the screen for one question */
 export interface QuizPromptContext {
@@ -30,13 +41,15 @@ export interface QuizPromptContext {
 
 export interface QuizPlayProps extends GameViewProps {
   /** The game's meta: its name and emoji head the HUD and the 진행자 창 */
-  game: Pick<GameMeta, 'name' | 'emoji'>;
+  game: Pick<GameMeta<GameId>, 'id' | 'name' | 'emoji'>;
   goText: string;
   questions: QuizQuestion[];
   timing: QuizTiming;
   questionCount: number;
   finalMultiplier?: number;
-  /** Short label for a question (초성: its category) shown on the card before it and above the prompt */
+  /** `photo`: the prompt takes the sign's whole height, the clock and the answer (which the prompt lacks) beside it */
+  layout?: 'tiles' | 'photo';
+  /** Short label for a question (초성: its category), on the plate over the sign */
   questionLabel?: (q: QuizQuestion) => string | undefined;
   renderPrompt: (ctx: QuizPromptContext) => React.ReactNode;
 }
@@ -45,6 +58,16 @@ export interface QuizPlayProps extends GameViewProps {
 const URGENT_SECONDS = 3;
 /** Final standings card before onFinish (ms) */
 const FINAL_CARD_MS = 1700;
+/**
+ * On-screen MC controls ignore a press this soon after the last one unless an arrow key came between
+ * (a remote double press must not 정답 공개 and 아무도 못 맞힘 at once)
+ */
+const REARM_MS = 450;
+/**
+ * A question just opened takes no 정답 공개 / 패스 press until its prompt is all on screen: a press meant to skip the
+ * card before it (late by a moment) must not give away an answer nobody has seen.
+ */
+const OPEN_GRACE_MS = 800;
 
 interface Snap {
   phase: QuizPhase;
@@ -60,6 +83,7 @@ interface Snap {
   eligible: string[];
   locked: string[];
   reveal: QuizReveal | null;
+  judge: QuizJudgeReason | null;
   canUndo: boolean;
   tbPlayers: string[];
   tbRanks: [number, number];
@@ -82,6 +106,7 @@ function read(g: QuizGame): Snap {
     eligible: g.eligible,
     locked: g.lockedOut,
     reveal: g.reveal,
+    judge: g.judgeReason,
     canUndo: g.canUndo,
     tbPlayers: tb?.players ?? [],
     tbRanks: tb?.forRanks ?? [0, 0],
@@ -93,6 +118,12 @@ function read(g: QuizGame): Snap {
  * Shared play screen for MC-run quizzes: interlude cards, hint-stage bar, prompt slot,
  * reveal, scoreboard with 정답/오답, MC controls and keyboard shortcuts, tiebreak and the
  * final standings card. A game supplies the questions and draws its prompt.
+ *
+ * With a 진행자 창 the MC knows the answer and taps who got it during the question. Without one
+ * (TV with a remote, or a single browser window) the MC learns the answer with everyone:
+ * 정답 공개 stops the clock, then the MC picks who shouted it first on the scoreboard or
+ * 아무도 못 맞힘, and 다음 문제 moves on. Every step is one focusable button, so arrows and
+ * Enter run the whole quiz.
  */
 export const QuizPlay: React.FC<QuizPlayProps> = ({
   participants,
@@ -105,6 +136,7 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
   timing,
   questionCount,
   finalMultiplier,
+  layout = 'tiles',
   questionLabel,
   renderPrompt,
 }) => {
@@ -136,8 +168,17 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
 
   const { byId, nameOf } = usePlayers(participants);
 
+  // No 진행자 창: nobody knows the answer ahead, so it is shown first and judged after
+  const hostOpen = useHostWindowOpen();
+  const judgeFlow = isTv || !hostOpen;
+  useEffect(() => {
+    game.judgeOnTimeout = judgeFlow;
+  }, [game, judgeFlow]);
+
   // Loop state kept across frames: the game has finished, last second shown, urgent ticking on
   const finishedRef = useRef(false);
+  /** When the question on screen opened (OPEN_GRACE_MS) */
+  const openedAt = useRef(0);
   const lastSecRef = useRef(-1);
   const lastUrgentRef = useRef(false);
   const totalSeconds = timing.stageSeconds.reduce((a, b) => a + b, 0) || 1;
@@ -157,6 +198,7 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
       case 'question':
         lastSecRef.current = -1;
         progressRef.current = 0;
+        openedAt.current = performance.now();
         break;
       case 'stage':
         quizSfx.stage();
@@ -187,7 +229,15 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
         break;
       case 'timeout':
         quizSfx.reveal();
-        setLive('시간 종료, 정답 공개');
+        setLive(g.phase === 'judge' ? '시간 종료, 정답 공개. 먼저 맞힌 사람 선택' : '시간 종료, 정답 공개');
+        break;
+      case 'shown':
+        quizSfx.reveal();
+        setLive('정답 공개. 먼저 맞힌 사람 선택');
+        break;
+      case 'nobody':
+        quizSfx.wrong();
+        setLive(e.timeout ? '시간 종료, 아무도 못 맞힘' : '아무도 못 맞힘');
         break;
       case 'skip':
         if (!e.allWrong) quizSfx.reveal();
@@ -195,7 +245,7 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
         break;
       case 'undo':
         quizSfx.undo();
-        setLive('취소, 같은 문제로 돌아감');
+        setLive(e.reveal.judged ? '취소, 맞힌 사람 다시 선택' : '취소, 같은 문제로 돌아감');
         break;
       case 'tiebreak':
         quizSfx.tiebreak();
@@ -212,18 +262,24 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
   };
 
   // game and timing are fixed for the lifetime of this screen
+  /** Runs the game's events and puts its state on screen */
+  const step = (dt: number) => {
+    const g = game;
+    const evs = g.update(dt);
+    for (const e of evs) handle(e);
+    if (evs.length) setSnap(read(g));
+  };
+
   useGameLoop(
     (dt) => {
       if (finishedRef.current) return;
       const g = game;
-      const evs = g.update(dt);
-      for (const e of evs) handle(e);
-      if (evs.length) setSnap(read(g));
+      step(dt);
       if (g.phase === 'question') {
         const rest = timing.stageSeconds.slice(g.stage + 1).reduce((a, b) => a + b, 0);
         const left = g.stageRemaining + rest;
         progressRef.current = 1 - left / totalSeconds;
-        if (fillRef.current) fillRef.current.style.width = `${(left / totalSeconds) * 100}%`;
+        if (fillRef.current) fillRef.current.style.transform = `scaleX(${left / totalSeconds})`;
         const sec = Math.ceil(g.stageRemaining);
         const isUrgent = g.isLastStage && g.stageRemaining <= URGENT_SECONDS;
         if (sec !== lastSecRef.current) {
@@ -240,7 +296,7 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
           lastUrgentRef.current = false;
           setUrgent(false);
         }
-        if (pauseRef.current) pauseRef.current.style.width = `${g.pauseProgress * 100}%`;
+        if (pauseRef.current) pauseRef.current.style.transform = `scaleX(${g.pauseProgress})`;
       }
     },
     started,
@@ -251,18 +307,48 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
   const act = (fn: (g: QuizGame) => unknown) => {
     if (!startedRef.current) return;
     fn(gameRef.current!);
+    // On screen within this press, not at the next frame: a slow frame must not leave a stale control
+    // (a chip already picked) under the next press
+    if (!finishedRef.current) step(0);
   };
   const onCorrect = (id: string) => act((g) => g.award(id));
+  const armedAt = useRef(0);
+  /** False while a press of an on-screen MC control is too close to the previous one */
+  const arm = () => {
+    const now = performance.now();
+    if (now < armedAt.current) return false;
+    armedAt.current = now + REARM_MS;
+    return true;
+  };
   const onWrong = (id: string) => act((g) => g.wrong(id));
   const onUnlock = (id: string) => act((g) => g.unlock(id));
   const onSkip = () => act((g) => g.skip());
   const onNext = () => act((g) => g.next());
-  const onUndo = () => act((g) => g.undo());
+  const onShow = () => act((g) => g.showAnswer());
+
+  // ---- focus (remote) ----
+  // The main button is one element whose job follows the phase, so focus stays on it. When the
+  // focused control goes away (a chip after its pick, 취소 after use) focus moves to the main button
+  // instead of dropping to the page.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLButtonElement>(null);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  /** Chip to focus once it can take the pick again (after 취소 of a judged pick) */
+  const wantChip = useRef<string | null>(null);
+
+  const onUndo = () => {
+    const g = gameRef.current!;
+    const r = g.reveal;
+    if (r?.judged && r.playerId && rootRef.current?.contains(document.activeElement)) wantChip.current = r.playerId;
+    act((gg) => gg.undo());
+  };
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
-      // A held key must not run through several questions nobody saw
-      if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey || isTyping(ev.target)) return;
+      // A held key must not run through several questions nobody saw; keys under a dialog (게임 방법) stay there
+      if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey || isTyping(ev.target) || isGamePaused()) return;
+      // Moving to another control between two presses means they were meant, not a double press
+      if (ev.key.startsWith('Arrow')) armedAt.current = 0;
       const g = gameRef.current!;
       // Windows drops Shift on NumLock'd numpad keys (Shift+Numpad1 arrives as End without shiftKey),
       // so a numpad key that doesn't produce a digit is ignored instead of being read as 정답.
@@ -283,7 +369,9 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
       if (ev.code === 'Space') {
         if (ownKey) return;
         ev.preventDefault();
-        if (g.phase === 'question') onSkip();
+        // Without a 진행자 창, Space is the main button: 정답 공개, then 아무도 못 맞힘, then 다음 문제
+        if (judgeFlowRef.current) runMainRef.current();
+        else if (g.phase === 'question') onSkip();
         else onNext();
       } else if (ev.key === 'Enter') {
         if (ownKey) return;
@@ -333,8 +421,10 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
     rank: done ? (finalRank[p.id] ?? rankOf(scoreList[i])) : rankOf(scoreList[i]),
     leader: anyScore && scoreList[i] === top && (!done || finalRank[p.id] === 1),
     danger: n > 1 && dangerIds.has(p.id),
+    alarm: snap.tiebreak || dangerIds.size <= n / 2,
     eligible: done || !snap.tiebreak || eligible.has(p.id),
-    locked: snap.phase === 'question' && locked.has(p.id),
+    // A 오답 stays shown (and the chip out of the pick) while judging
+    locked: (snap.phase === 'question' || snap.phase === 'judge') && locked.has(p.id),
   }));
 
   const q = snap.question;
@@ -369,8 +459,103 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
       />
     );
 
-  const showPrompt = q && (snap.phase === 'question' || snap.phase === 'reveal');
+  const judging = snap.phase === 'judge';
+  const showPrompt = q && (snap.phase === 'question' || judging || snap.phase === 'reveal');
   const questionOpen = started && snap.phase === 'question';
+
+  // The main button's job in this phase
+  const main: { kind: string; label: string; icon: React.ReactNode; dark: boolean; on: boolean; run: () => void } =
+    snap.phase === 'question'
+      ? judgeFlow
+        ? {
+            kind: 'show',
+            label: '정답 공개',
+            icon: <Eye aria-hidden />,
+            dark: true,
+            on: questionOpen,
+            run: onShow,
+          }
+        : {
+            kind: 'skip',
+            label: '패스',
+            icon: <SkipForward aria-hidden />,
+            dark: false,
+            on: questionOpen,
+            run: onSkip,
+          }
+      : snap.phase === 'interlude' || snap.phase === 'tiebreak-intro'
+        ? // While a card is up the button says what it does (skip the card), never what comes after it
+          {
+            kind: 'start',
+            label: snap.phase === 'tiebreak-intro' || snap.tiebreak ? '연장 시작' : '문제 시작',
+            icon: null,
+            dark: true,
+            on: started,
+            run: onNext,
+          }
+        : judging
+          ? {
+              kind: 'nobody',
+              label: '아무도 못 맞힘',
+              icon: <X aria-hidden />,
+              dark: false,
+              on: started,
+              run: onSkip,
+            }
+          : { kind: 'next', label: '다음 문제', icon: null, dark: true, on: started && !done, run: onNext };
+  const runMain = () => {
+    if (!main.on) return;
+    if ((main.kind === 'show' || main.kind === 'skip') && performance.now() < openedAt.current + OPEN_GRACE_MS) return;
+    if (!arm()) return;
+    main.run();
+  };
+  const runMainRef = useLatest(runMain);
+  const judgeFlowRef = useLatest(judgeFlow);
+  const onPick = (id: string) => {
+    if (arm()) onCorrect(id);
+  };
+  const onUndoPress = () => {
+    if (arm()) onUndo();
+  };
+  const undoShown = snap.phase === 'reveal' && snap.canUndo;
+
+  // Focus handling is for the remote. With a 진행자 창 the MC is on a keyboard, and a focused main
+  // button would turn Enter (다음 문제) into 패스 during a question.
+  // First focus on the main button. A layout effect, so it lands before GameShell's own arrival focus (the HUD bar),
+  // which keeps a focus the game already placed.
+  useLayoutEffect(() => {
+    if (judgeFlow && document.activeElement === document.body) mainRef.current?.focus();
+    // only on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A 진행자 창 found after arrival (it answers within a second) takes the keys back
+  useEffect(() => {
+    if (!judgeFlow && document.activeElement === mainRef.current) mainRef.current?.blur();
+  }, [judgeFlow]);
+  // After every change: hand focus on when its control went away
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !judgeFlow) return;
+    const want = wantChip.current;
+    if (want) {
+      const chip = root.querySelector<HTMLButtonElement>(`[data-chip="${CSS.escape(want)}"]`);
+      if (chip && !chip.disabled) {
+        wantChip.current = null;
+        chip.focus();
+        return;
+      }
+      if (snap.phase !== 'reveal') wantChip.current = null;
+    }
+    const last = lastFocus.current;
+    if (!last) return;
+    const a = document.activeElement;
+    const gone =
+      !last.isConnected ||
+      (last as HTMLButtonElement).disabled ||
+      last.closest('[aria-hidden="true"]') !== null ||
+      getComputedStyle(last).visibility === 'hidden';
+    if (gone && (a === document.body || a === last || a === null)) mainRef.current?.focus();
+  });
 
   // ---- 진행자 창 ----
   const revealText = snap.reveal
@@ -380,7 +565,9 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
         ? '시간 종료'
         : snap.reveal.by === 'all-wrong'
           ? '모두 오답'
-          : '패스'
+          : snap.reveal.by === 'nobody'
+            ? '아무도 못 맞힘'
+            : '패스'
     : undefined;
   const hostState: HostState = {
     title: meta.name,
@@ -423,19 +610,24 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
   return (
     <GameShell
       game={meta}
+      mood={
+        done
+          ? 'win'
+          : urgent && (snap.final || snap.tiebreak)
+            ? 'tense'
+            : snap.final || snap.tiebreak
+              ? 'final'
+              : 'calm'
+      }
       count={count}
       goText={goText}
       onCancel={onCancel}
       status={
         <>
-          {counter && (
-            <span className={`text-sm font-black tabular-nums ${snap.tiebreak ? 'text-rose-700' : 'text-stone-800'}`}>
-              {counter}
-            </span>
-          )}
+          {counter && <span className="stage-chip">{counter}</span>}
           {snap.final && !done && (
-            <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-black whitespace-nowrap">
-              <Flame className="w-3 h-3" aria-hidden />
+            <span className="stage-chip" data-tone="final">
+              <Flame className="w-[1em] h-[1em]" aria-hidden />
               점수 {snap.multiplier}배
             </span>
           )}
@@ -445,157 +637,149 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
     >
       {/* MC buttons do not take focus on click, so Enter / Space stay with the shortcuts */}
       <div
-        className="flex flex-col gap-2 sm:gap-3"
+        ref={rootRef}
+        className="quiz"
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest('button')) e.preventDefault();
         }}
+        onFocus={(e) => {
+          lastFocus.current = e.target as HTMLElement;
+        }}
       >
-        {/* prompt card */}
-        <section
-          aria-label="문제"
-          className={`relative rounded-[1.75rem] border-2 shadow-inner overflow-hidden p-3 sm:p-5 flex flex-col gap-3 ${
-            snap.final
-              ? 'border-rose-300 bg-rose-50/70'
-              : snap.tiebreak
-                ? 'border-stone-400 bg-stone-100'
-                : 'border-amber-300/80 bg-amber-100/60'
-          }`}
+        <QuizSign
+          label="문제"
+          tone={snap.final && !done ? 'final' : snap.tiebreak && !done ? 'tiebreak' : 'plain'}
+          plate={started && !done ? label : undefined}
         >
-          <div className="relative min-h-[200px] sm:min-h-[240px] flex flex-col items-center justify-center">
-            {(label || (showPrompt && snap.points[snap.stage] !== undefined)) && showPrompt && (
-              <div className="absolute top-0 inset-x-0 flex items-center justify-between gap-2">
-                {label ? (
-                  <span className="px-3 py-1 rounded-full bg-white border border-amber-300 text-amber-900 text-sm sm:text-base font-bold">
-                    {label}
-                  </span>
-                ) : (
-                  <span />
-                )}
-                {snap.phase === 'question' && (
-                  <span
-                    key={snap.stage}
-                    className="px-3 py-1 rounded-full bg-stone-900 text-white text-sm sm:text-base font-black tabular-nums animate-pop-in"
-                  >
-                    {snap.tiebreak ? '연장 문제' : `지금 ${snap.points[snap.stage]}점`}
-                  </span>
-                )}
-              </div>
-            )}
-            {showPrompt && (
-              <div key={q.id} className="w-full pt-11 sm:pt-12 pb-1">
-                {renderPrompt({
-                  question: q,
-                  stage: snap.stage,
-                  stageCount: snap.points.length,
-                  showAnswer: snap.phase === 'reveal',
-                  progressRef,
-                })}
-              </div>
-            )}
-            {started && snap.phase === 'interlude' && q && (
-              <QuizInterludeCard
-                key={`il-${snap.tiebreak}-${snap.number}`}
-                number={snap.number}
-                tiebreak={snap.tiebreak}
-                final={snap.final}
-                multiplier={snap.multiplier}
-                label={label}
-              />
-            )}
-            {snap.phase === 'tiebreak-intro' && (
-              <QuizTiebreakCard players={tbParticipants} title={tbTitle} sub={tbSub} />
-            )}
-          </div>
-
-          {snap.phase === 'reveal' && snap.reveal && q ? (
-            <QuizRevealBanner
-              key={`rv-${snap.tiebreak}-${snap.number}-${snap.reveal.by}`}
-              reveal={snap.reveal}
-              answer={q.answer}
-              winner={winner}
-              progressRef={pauseRef}
-            />
-          ) : (
-            <div className={snap.phase === 'question' ? '' : 'invisible'} aria-hidden={snap.phase !== 'question'}>
-              <QuizStageBar
-                seconds={timing.stageSeconds}
-                labels={snap.tiebreak ? snap.points.map(() => '') : snap.points.map((p) => `${p}점`)}
-                stage={snap.stage}
-                secsLeft={secsLeft}
-                urgent={urgent}
-                reduceMotion={reduce}
-                fillRef={fillRef}
-              />
-            </div>
-          )}
-        </section>
-
-        {/* MC controls */}
-        <div className="flex flex-wrap items-center gap-2">
-          {snap.phase === 'question' ? (
-            <button
-              type="button"
-              onClick={onSkip}
-              disabled={!questionOpen}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 min-h-11 px-5 rounded-xl bg-white border-2 border-stone-300 text-stone-700 font-black hover:bg-stone-50 active:bg-stone-100 disabled:opacity-50 cursor-pointer"
-            >
-              <SkipForward className="w-4 h-4" aria-hidden />
-              패스
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={onNext}
-                disabled={!started || done}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 min-h-11 px-5 rounded-xl bg-stone-900 text-white font-black hover:bg-stone-800 active:bg-stone-700 disabled:opacity-40 cursor-pointer"
-              >
-                다음 문제
-                <ChevronRight className="w-4 h-4" aria-hidden />
-              </button>
-              {snap.phase === 'reveal' && snap.canUndo && (
-                <button
-                  type="button"
-                  onClick={onUndo}
-                  className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 min-h-11 px-5 rounded-xl bg-white border-2 border-stone-300 text-stone-700 font-black hover:bg-stone-50 active:bg-stone-100 cursor-pointer"
-                >
-                  <Undo2 className="w-4 h-4" aria-hidden />
-                  취소
-                </button>
+          <div className="quiz-play-screen" data-layout={layout}>
+            <div className="quiz-prompt">
+              {showPrompt && (
+                <React.Fragment key={q.id}>
+                  {renderPrompt({
+                    question: q,
+                    stage: snap.stage,
+                    stageCount: snap.points.length,
+                    showAnswer: judging || snap.phase === 'reveal',
+                    progressRef,
+                  })}
+                </React.Fragment>
               )}
-            </>
+            </div>
+            {/* Fixed height: the clock, judging and reveal swap here without moving the prompt */}
+            <div className="quiz-foot">
+              {judging && snap.judge && q ? (
+                <QuizJudgeBanner
+                  key={`jg-${snap.tiebreak}-${snap.number}-${snap.judge}`}
+                  reason={snap.judge}
+                  answer={layout === 'photo' ? q.answer : undefined}
+                  points={snap.points[snap.stage] ?? 0}
+                  tiebreak={snap.tiebreak}
+                />
+              ) : snap.phase === 'reveal' && snap.reveal && q ? (
+                <QuizRevealBanner
+                  key={`rv-${snap.tiebreak}-${snap.number}-${snap.reveal.by}`}
+                  reveal={snap.reveal}
+                  answer={layout === 'photo' ? q.answer : undefined}
+                  winner={winner}
+                  progressRef={pauseRef}
+                />
+              ) : (
+                <div className={snap.phase === 'question' ? '' : 'invisible'} aria-hidden={snap.phase !== 'question'}>
+                  <QuizStageBar
+                    seconds={timing.stageSeconds}
+                    labels={snap.tiebreak ? snap.points.map(() => '') : snap.points.map((p) => `${p}점`)}
+                    stage={snap.stage}
+                    secsLeft={secsLeft}
+                    urgent={urgent}
+                    reduceMotion={reduce}
+                    fillRef={fillRef}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+          {showPrompt && snap.phase === 'question' && snap.points[snap.stage] !== undefined && (
+            <QuizBurst key={snap.stage}>{snap.tiebreak ? '연장' : `${snap.points[snap.stage]}점`}</QuizBurst>
           )}
-          <p className="hidden sm:block flex-1 text-xs font-bold text-stone-500 break-keep">
-            {snap.phase === 'question'
-              ? '외친 사람 이름을 누르면 정답, 틀리면 옆의 오답'
-              : snap.phase === 'reveal'
-                ? snap.canUndo
-                  ? '잘못 눌렀으면 취소로 같은 문제에 돌아갑니다'
-                  : '잠시 뒤 다음 문제로 넘어갑니다'
-                : ''}
+          {started && snap.phase === 'interlude' && q && (
+            <QuizInterludeCard
+              key={`il-${snap.tiebreak}-${snap.number}`}
+              number={snap.number}
+              tiebreak={snap.tiebreak}
+              final={snap.final}
+              multiplier={snap.multiplier}
+            />
+          )}
+          {snap.phase === 'tiebreak-intro' && <QuizTiebreakCard players={tbParticipants} title={tbTitle} sub={tbSub} />}
+          {done && snap.results.length > 0 && <QuizFinalCard results={snap.results} targetRank={target} />}
+        </QuizSign>
+
+        {/* MC controls: the main button keeps its place and focus while its job changes */}
+        <div className="quiz-desk">
+          <button
+            ref={mainRef}
+            type="button"
+            onClick={runMain}
+            aria-disabled={!main.on}
+            data-main={main.dark || undefined}
+            data-wide
+            className={`quiz-btn flex-1 sm:flex-none ${done ? 'opacity-0!' : ''}`}
+          >
+            {main.icon}
+            {main.label}
+            {main.kind === 'next' && <ChevronRight aria-hidden />}
+          </button>
+          <button
+            type="button"
+            onClick={onUndoPress}
+            tabIndex={undoShown ? 0 : -1}
+            aria-hidden={!undoShown}
+            className={`quiz-btn flex-1 sm:flex-none ${undoShown ? '' : 'invisible'}`}
+          >
+            <Undo2 aria-hidden />
+            취소
+          </button>
+          <p className="hidden sm:block flex-1 min-w-0 text-sm font-bold text-white/80 text-right break-keep">
+            {judgeFlow
+              ? snap.phase === 'question'
+                ? '누가 외치면 정답 공개'
+                : judging
+                  ? '먼저 맞힌 사람을 점수판에서 선택, 없으면 아무도 못 맞힘'
+                  : snap.phase === 'reveal'
+                    ? snap.canUndo
+                      ? '잘못 골랐으면 취소로 다시 선택'
+                      : '잠시 뒤 다음 문제로 넘어갑니다'
+                    : ''
+              : snap.phase === 'question'
+                ? '외친 사람 이름을 누르면 정답, 틀리면 아래 오답'
+                : snap.phase === 'reveal'
+                  ? snap.canUndo
+                    ? '잘못 눌렀으면 취소로 같은 문제에 돌아갑니다'
+                    : '잠시 뒤 다음 문제로 넘어갑니다'
+                  : ''}
           </p>
           <HostWindowButton variant="bar" />
-          <div className="relative hidden md:block">
+          {/* No keyboard on a TV remote */}
+          <div className={`relative hidden ${isTv ? '' : 'md:block'}`}>
             <button
               type="button"
               onClick={() => setHelp((h) => !h)}
               aria-expanded={help}
-              className={`flex items-center gap-1.5 min-h-9 px-3 rounded-lg border text-xs font-bold cursor-pointer ${
-                help
-                  ? 'bg-stone-900 text-white border-stone-900'
-                  : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
-              }`}
+              data-small
+              className="quiz-btn"
             >
-              <Keyboard className="w-4 h-4" aria-hidden />
+              <Keyboard aria-hidden />
               단축키
             </button>
             {help && (
-              <div className="absolute right-0 bottom-full mb-2 z-30 w-64 rounded-xl bg-stone-900 text-white p-3 shadow-xl text-xs">
+              <div className="absolute right-0 bottom-full mb-2 z-30 w-80 rounded-xl bg-stone-950 border border-white/30 text-white p-3 shadow-xl text-xs">
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
                   {[
                     ['1 – 9, 0', '자리 순서대로 정답'],
                     ['Shift + 숫자', '오답'],
-                    ['Space', '패스 (공개 중엔 다음 문제)'],
+                    judgeFlow
+                      ? ['Space', '정답 공개, 공개 중엔 아무도 못 맞힘·다음 문제']
+                      : ['Space', '패스 (공개 중엔 다음 문제)'],
                     ['Enter', '다음 문제'],
                     ['Backspace', '취소'],
                   ].map(([k, v]) => (
@@ -612,18 +796,20 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
 
         <QuizScoreboard
           chips={chips}
-          active={questionOpen}
+          active={questionOpen && !judgeFlow}
+          judging={started && judging}
+          wrongButtons={!judgeFlow}
+          cheerId={snap.reveal?.playerId}
+          tiebreak={snap.tiebreak && !done}
+          done={done}
           showRanks={anyScore}
-          dangerLabel={done ? '당첨' : '위기'}
           fx={fx}
-          keyHints
-          onCorrect={onCorrect}
+          keyHints={!isTv}
+          onCorrect={onPick}
           onWrong={onWrong}
           onUnlock={onUnlock}
         />
       </div>
-
-      {done && snap.results.length > 0 && <QuizFinalCard results={snap.results} targetRank={target} />}
 
       <p className="sr-only" aria-live="polite">
         {live}

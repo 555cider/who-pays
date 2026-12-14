@@ -3,6 +3,7 @@
  * (the compiler points at every place that still misses the new id).
  */
 import { GameMeta } from './meta';
+import { isTv } from '../utils/tv';
 import { meta as race } from './race/meta';
 import { meta as marble } from './marble/meta';
 import { meta as bomb } from './bomb/meta';
@@ -24,10 +25,14 @@ export type GameId = (typeof GAMES)[number]['id'];
 
 export const DEFAULT_GAME: GameId = 'race';
 
+/** Games offered on this device: the TV app leaves out games that need files picked on the device */
+export const LOBBY_GAMES: readonly GameMeta<GameId>[] = isTv ? GAMES.filter((g) => !g.deviceFiles) : GAMES;
+
 export function getGame(id: GameId): GameMeta<GameId> {
   return GAMES.find((g) => g.id === id) ?? GAMES[0];
 }
 
+/** A game offered on this device, so a saved choice of a game the TV leaves out falls back to the default */
 export function isGameId(value: unknown): value is GameId {
-  return GAMES.some((g) => g.id === value);
+  return LOBBY_GAMES.some((g) => g.id === value);
 }

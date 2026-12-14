@@ -1,7 +1,9 @@
 import React from 'react';
-import { Volume2, VolumeX, HelpCircle, Share2, House, Maximize, Minimize } from 'lucide-react';
+import { Music, Volume2, VolumeX, HelpCircle, Share2, House, Maximize, Minimize } from 'lucide-react';
 import { APP_NAME, APP_TAGLINE } from '../brand';
 import { useFullscreen } from '../hooks/useScreen';
+import { isTv } from '../utils/tv';
+import { useMusicOn } from '../hooks/useMuted';
 
 interface HeaderProps {
   onOpenRules: () => void;
@@ -40,6 +42,8 @@ export const Header: React.FC<HeaderProps> = ({
   showShare,
 }) => {
   const fullscreen = useFullscreen();
+  // Music has its own setting (saved by the sound engine); muting silences it too
+  const [musicOn, toggleMusic] = useMusicOn();
   return (
     <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-amber-200/60 shadow-xs">
       {/* 72rem (max-w-6xl); in a board game the game frame's width (`--frame-w`, set by the frame) plus this padding */}
@@ -49,7 +53,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-xl shadow-xs">
             🎲
           </div>
-          {/* Outside the lobby a phone has up to five 44 px buttons: the logo alone stays (still the home link) */}
+          {/* Outside the lobby a phone has up to six 44 px buttons: the logo alone stays (still the home link) */}
           <div className={onHome ? 'sr-only sm:not-sr-only' : undefined}>
             <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-tight">{APP_NAME}</h1>
             <p className="text-xs text-amber-700 font-medium">{mode === 'board' ? '보드게임' : APP_TAGLINE}</p>
@@ -65,7 +69,8 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {showShare && (
+          {/* The TV app can't hand a link to anyone */}
+          {showShare && !isTv && (
             <button
               type="button"
               onClick={press(onOpenShare)}
@@ -114,7 +119,26 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          {fullscreen.supported && (
+          {/* 켬·끔 are the same width, so the button keeps its width on a toggle; never wraps (the TV's text is larger) */}
+          <button
+            type="button"
+            onClick={press(toggleMusic)}
+            disabled={isMuted}
+            className={`${BTN} whitespace-nowrap disabled:opacity-50 disabled:cursor-default ${
+              musicOn && !isMuted
+                ? 'bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200'
+                : 'bg-slate-100 text-slate-500 border-slate-200 enabled:hover:bg-slate-200'
+            }`}
+            title={isMuted ? '음소거 중에는 배경음악도 나오지 않음' : '내기 게임 배경음악'}
+            aria-label="배경음악"
+            aria-pressed={musicOn && !isMuted}
+          >
+            <Music className={`w-4 h-4 ${musicOn && !isMuted ? 'text-amber-700' : 'text-slate-500'}`} aria-hidden />
+            <span className="hidden sm:inline">{musicOn ? '음악 켬' : '음악 끔'}</span>
+          </button>
+
+          {/* The TV shell is full screen already */}
+          {fullscreen.supported && !isTv && (
             <button
               type="button"
               onClick={press(fullscreen.toggle)}

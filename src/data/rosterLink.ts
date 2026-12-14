@@ -7,6 +7,8 @@ import { parseSavedMembers } from './roster';
  */
 
 const KEY = 'members';
+/** With the list: accepting it picks exactly these members for the next game (「이 멤버로 시작」 from a received result) */
+export const PICK_KEY = 'pick';
 /** Fields that matter to someone else's browser (selection is per session). */
 type Shared = Pick<Participant, 'id' | 'name' | 'character' | 'color' | 'accessory' | 'catchphrase'>;
 
@@ -50,6 +52,16 @@ export function readMembersFromHash(hash = location.hash): Participant[] | null 
   }
 }
 
+/** The member list asks to be the next game's players (`PICK_KEY`) */
+export function picksMembers(hash = location.hash): boolean {
+  return new URLSearchParams(hash.replace(/^#/, '')).has(PICK_KEY);
+}
+
+/** The URL carries a member list (other hashes, such as a shared result, stay in the address bar) */
+export function hasMembersHash(hash = location.hash): boolean {
+  return new URLSearchParams(hash.replace(/^#/, '')).has(KEY);
+}
+
 /** Drops the member list from the address bar, so a reload doesn't offer it again. */
 export function clearMembersHash(): void {
   history.replaceState(history.state, '', `${location.pathname}${location.search}`);
@@ -57,15 +69,16 @@ export function clearMembersHash(): void {
 
 /**
  * Adds incoming members to the list. A member with the same id, or failing that the same name, is replaced in place
- * (keeping whether they're picked for today); everyone else is appended.
+ * (keeping whether they're picked for today); everyone else is appended. With `pick`, the incoming members are the
+ * ones picked and everyone else is unpicked.
  */
-export function mergeMembers(current: Participant[], incoming: Participant[]): Participant[] {
-  const out = [...current];
+export function mergeMembers(current: Participant[], incoming: Participant[], pick = false): Participant[] {
+  const out = pick ? current.map((p) => ({ ...p, selected: false })) : [...current];
   for (const m of incoming) {
     const at = out.findIndex((p) => p.id === m.id);
     const i = at >= 0 ? at : out.findIndex((p) => p.name.trim() === m.name.trim());
-    if (i >= 0) out[i] = { ...m, id: out[i].id, selected: out[i].selected };
-    else out.push(m);
+    if (i >= 0) out[i] = { ...m, id: out[i].id, selected: pick || out[i].selected };
+    else out.push({ ...m, selected: pick || m.selected });
   }
   return out;
 }

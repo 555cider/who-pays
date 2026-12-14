@@ -9,6 +9,8 @@ export const STORAGE_KEYS = {
   game: 'who-pays.game',
   bet: 'who-pays.bet',
   soundMuted: 'who-pays.sound-muted',
+  /** Background music in the bet games; unset = on for the TV only */
+  musicOn: 'who-pays.music-on',
   chosungCategories: 'who-pays.chosung-categories',
   chosungRecent: 'who-pays.chosung-recent',
   chosungCount: 'who-pays.chosung-count',
@@ -21,6 +23,8 @@ export const STORAGE_KEYS = {
   boardTeamCount: 'who-pays.board-team-count',
   /** { teams: member ids per team, manual: moved by hand since the last deal } */
   boardSeating: 'who-pays.board-seating',
+  /** Today's bet rounds (who got stuck with what), see `todayRecord.ts` */
+  today: 'who-pays.today',
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

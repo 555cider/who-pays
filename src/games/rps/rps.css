@@ -1,0 +1,219 @@
+/* 단체 가위바위보 (Arena.tsx): transform and opacity only */
+.rps-actor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transition: transform 0.46s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.rps-size,
+.rps-pose {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.rps-size {
+  transition: transform 0.46s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+.rps-pose {
+  transition: transform 0.3s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+/* Feet at the origin: the sprite's box is 80 wide */
+.rps-body {
+  position: absolute;
+  left: -40px;
+  top: -78px;
+  width: 80px;
+  height: 80px;
+  transform-origin: 50% 100%;
+}
+@keyframes rps-ready {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.03, 0.955);
+  }
+}
+.rps-body[data-ready] {
+  animation: rps-ready 0.62s infinite ease-in-out;
+}
+.rps-name {
+  position: absolute;
+  top: calc(var(--su) * 5);
+  left: 0;
+  transform: translateX(-50%);
+  padding-inline: 0.4em;
+  border-radius: 0.4em;
+  background: rgba(8, 6, 22, 0.86);
+  font-weight: 900;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 0.2s;
+}
+.rps-name[data-tone='win'] {
+  background: #047857;
+}
+.rps-name[data-tone='lose'] {
+  background: #4b4560;
+}
+.rps-name[data-tone='pay'] {
+  background: #e11d48;
+}
+.rps-tag {
+  position: absolute;
+  left: 0;
+  padding-inline: 0.45em;
+  border-radius: 999px;
+  background: #e8ecff;
+  color: #1c1740;
+  font-weight: 900;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.rps-tag[data-tone='first'],
+.rps-tag[data-tone='held'] {
+  background: #fbbf24;
+  color: #2a1a04;
+}
+.rps-tag[data-tone='pay'] {
+  background: #e11d48;
+  color: #fff;
+}
+.rps-tag[data-tone='bye'] {
+  background: #38bdf8;
+  color: #06263a;
+}
+
+/* What a pair plays for */
+.rps-stake {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.1em 0.6em;
+  border-radius: 999px;
+  background: rgba(8, 6, 22, 0.86);
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  font-weight: 900;
+  white-space: nowrap;
+  transform: translate(-50%, -50%);
+}
+.rps-stake > svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.rps-stake[data-tone='pay'] {
+  background: #be123c;
+  border-color: #fecdd3;
+}
+.rps-stake[data-tone='draw'] {
+  background: #fbbf24;
+  border-color: #fff7d6;
+  color: #2a1a04;
+}
+
+/* Hands */
+@keyframes rps-hands-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+.rps-duel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+}
+.rps-duel-hands {
+  animation: rps-hands-in 0.26s 0.16s both ease-out;
+}
+.rps-hand {
+  position: absolute;
+  transition:
+    transform 0.26s cubic-bezier(0.3, 1.4, 0.5, 1),
+    opacity 0.26s;
+}
+/* The arm swings from the shoulder, behind the body */
+.rps-arm {
+  width: 100%;
+  height: 100%;
+  transform-origin: -45% 60%;
+}
+.rps-burst {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+/* The call: 가위… 바위… 보! */
+.rps-word {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--su) * 4);
+  text-align: center;
+  pointer-events: none;
+}
+.rps-word > b {
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: var(--word, #fff);
+  -webkit-text-stroke: 0.2em #17102e;
+  paint-order: stroke fill;
+  white-space: nowrap;
+}
+.rps-word > span {
+  padding-inline: 0.7em;
+  border-radius: 999px;
+  background: rgba(8, 6, 22, 0.8);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+@media (min-width: 1024px) {
+  .rps-word > b {
+    font-size: calc(var(--su) * 58);
+  }
+  .rps-word > span {
+    font-size: calc(var(--su) * 18);
+  }
+}
+.rps-vs {
+  position: absolute;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  font-weight: 900;
+  font-style: italic;
+  line-height: 1;
+  color: #ffd43b;
+  -webkit-text-stroke: 0.16em #17102e;
+  paint-order: stroke fill;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rps-actor,
+  .rps-size,
+  .rps-pose,
+  .rps-hand {
+    transition: none;
+  }
+  .rps-body[data-ready],
+  .rps-duel-hands {
+    animation: none;
+  }
+}

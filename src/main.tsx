@@ -3,7 +3,14 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { HostConsole } from './games/quiz/HostConsole';
 import { isHostWindow } from './games/quiz/hostLink';
+import { isTv } from './utils/tv';
+import { installTvNav } from './utils/tvNav';
 import './index.css';
+
+if (isTv) {
+  document.documentElement.classList.add('tv');
+  installTvNav();
+}
 
 // Dev-only character sheet (`/?cast`); the import is dropped from production builds
 const CastGallery = import.meta.env.DEV

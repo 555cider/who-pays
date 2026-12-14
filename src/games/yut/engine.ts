@@ -187,6 +187,24 @@ export interface YutThrow {
   no: number;
 }
 
+/** Pieces left on the board when the race ends: the 당첨 인원, at least 1 and fewer than the players */
+export function yutLeftover(n: number, count: number): number {
+  return Math.max(1, Math.min(Math.round(count) || 1, n - 1));
+}
+
+/**
+ * The arrival that settles who holds the bet ranks `target` … `target+count-1` (0 with one player). The group's last
+ * rank settles it, or for the last ones the arrival before them; never later than the race's own end (all but
+ * `count` arrived), where the ones left are ranked by distance: with 3 players and 1·2등 that is the 1st arrival.
+ */
+export function yutDecidingArrival(n: number, target: number, count = 1): number {
+  if (n <= 1) return 0;
+  const k = yutLeftover(n, count);
+  const t = Math.min(n, Math.max(1, Math.round(target)));
+  const end = Math.min(n, t + k - 1);
+  return Math.max(1, Math.min(end >= n ? t - 1 : end, n - k));
+}
+
 export type YutPhase = 'throw' | 'reveal' | 'move' | 'rest' | 'done';
 
 export type YutEvent =
@@ -243,9 +261,13 @@ export class YutGame {
   private finishSent = false;
   private started = false;
   private readonly rng: Rng;
+  /** Pieces still on the board when the race ends (the 당첨 인원; 1 = the last one) */
+  private readonly leftover: number;
 
-  constructor(participants: Participant[], rng: Rng = rand) {
+  /** `leftover`: the race ends once all but that many have arrived; they are ranked by distance left */
+  constructor(participants: Participant[], rng: Rng = rand, leftover = 1) {
     this.rng = rng;
+    this.leftover = yutLeftover(participants.length, leftover);
     const shuffled = shuffle(participants, rng);
     this.order = shuffled.map((p, i) => ({
       participant: p,
@@ -416,11 +438,15 @@ export class YutGame {
       pc.trail = [];
       ev.push({ type: 'arrive', id, rank: pc.rank, arriveNo: pc.arriveNo });
       const left = this.onBoard;
-      if (left.length === 1) {
-        const last = left[0];
-        last.rank = this.order.length;
-        last.leftover = true;
-        last.finishedAt = this.elapsed;
+      if (left.length === this.leftover) {
+        // the ones left take the last ranks, nearer the finish first (ties: earlier in turn order)
+        left
+          .sort((a, b) => distanceToFinish(a.pos) - distanceToFinish(b.pos) || a.order - b.order)
+          .forEach((p, i) => {
+            p.rank = this.arrived + i + 1;
+            p.leftover = true;
+            p.finishedAt = this.elapsed;
+          });
         this.end(ev, false);
         return;
       }

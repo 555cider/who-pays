@@ -1,0 +1,57 @@
+/* 복불복 컵: the light under a lifted cup. Transform and opacity only. */
+@keyframes cups-rays {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes cups-burst {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+/* The final's cups fly off and land upright behind what they hid (`--dir` -1 left, 1 right) */
+@keyframes cups-off {
+  from {
+    transform: none;
+  }
+  40% {
+    transform: translate(calc(var(--dir) * 34%), -62%) rotate(calc(var(--dir) * 38deg)) scale(0.94);
+  }
+}
+@keyframes cups-beam {
+  from {
+    opacity: 0;
+    transform: scaleX(0.1);
+  }
+}
+.cups-rays {
+  animation: cups-rays 9s linear infinite;
+}
+.cups-burst {
+  animation: cups-burst 0.5s ease-out both;
+}
+.cups-off {
+  animation: cups-off 0.75s ease-in-out both;
+}
+.cups-beam {
+  transform-origin: 50% 100%;
+  animation: cups-beam 0.35s ease-out both;
+}
+/* Nothing to press while the cups move or open: the focus waits unseen on its cup */
+html body .game-stage [data-cups-idle] .cups-cell.cups-cell:focus-visible {
+  outline-color: transparent;
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cups-rays,
+  .cups-burst,
+  .cups-off,
+  .cups-beam {
+    animation: none;
+  }
+}

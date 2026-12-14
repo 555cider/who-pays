@@ -1,13 +1,14 @@
+import { pausableTimeout } from '../../utils/pause';
 import { sound } from '../../utils/sound';
 
-/** Delayed notes still pending, so leaving the screen cuts their tails */
-const pending = new Set<ReturnType<typeof setTimeout>>();
+/** Delayed notes still pending (they hold while the game is paused), so leaving the screen cuts their tails */
+const pending = new Set<() => void>();
 function after(ms: number, fn: () => void) {
-  const id = setTimeout(() => {
-    pending.delete(id);
+  const cancel = pausableTimeout(() => {
+    pending.delete(cancel);
     fn();
   }, ms);
-  pending.add(id);
+  pending.add(cancel);
 }
 
 /** Sounds for 복불복 컵, built from the public sound helpers */
@@ -48,7 +49,7 @@ export const cupsSfx = {
   },
   /** Drop every delayed note (screen left) */
   cancel() {
-    pending.forEach(clearTimeout);
+    pending.forEach((cancel) => cancel());
     pending.clear();
   },
 };

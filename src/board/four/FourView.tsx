@@ -3,6 +3,7 @@ import { Hourglass, Lightbulb, Siren, Timer } from 'lucide-react';
 import { MEMBER_COLORS } from '../../data/roster';
 import { useElementWidth, useLatest } from '../../games/shared/hooks';
 import { prefersReducedMotion } from '../../utils/motion';
+import { gameNow } from '../../utils/pause';
 import { rand } from '../../utils/random';
 import { sound } from '../../utils/sound';
 import { getBoardGame, optionValues } from '../registry';
@@ -18,6 +19,7 @@ import {
   WinCard,
 } from '../shared/BoardFrame';
 import { useHuddle } from '../shared/huddle';
+import { focusForKeys, keyHome } from '../shared/keyNav';
 import { formatClock, LAST_SECONDS, useTurnClock } from '../shared/turnClock';
 import {
   HINT_MS,
@@ -59,6 +61,9 @@ const TIMEOUT_MS = 900;
 const STYLE = `
 .four { --pad: calc(var(--bu) * 10); --cell: calc((100cqw - var(--pad) * 2) / ${COLS}); }
 .four-w { width: calc(var(--cell) * ${COLS} + var(--pad) * 2); }
+.four-col { position: relative; }
+/* Keys: a white frame round the whole column, above its neighbours (the TV focus ring is dark on a dark board) */
+.board-frame .four-col:focus-visible { outline: calc(var(--bu) * 5) solid #fff; outline-offset: calc(var(--bu) * -1); box-shadow: 0 0 0 calc(var(--bu) * 9) rgba(15, 23, 42, .55); z-index: 4; }
 .four-cell { width: var(--cell); height: var(--cell); position: relative; }
 .four-hole { position: absolute; inset: 9%; border-radius: 9999px; background: #f1f5f9; box-shadow: inset 0 3px 4px rgba(15, 23, 42, .35); }
 .four-disc { position: absolute; inset: 9%; border-radius: 9999px; box-shadow: 0 2px 3px rgba(0,0,0,.35); transition: filter .4s, transform .4s, box-shadow .4s; }
@@ -111,6 +116,8 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
   const [busy, setBusy] = useState(false);
   /** Column under the mouse or the keyboard focus */
   const [hover, setHover] = useState<number | null>(null);
+  /** Column a player on keys starts from (`data-key-home`): the middle one, then the last one focused */
+  const [homeCol, setHomeCol] = useState(Math.floor(COLS / 2));
   const [danger, setDanger] = useState(0);
   const [timeoutFlash, setTimeoutFlash] = useState(false);
   const [live, setLive] = useState('');
@@ -121,7 +128,7 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
   /** The 훈수 on the board for `HINT_MS`, at the move it was taken before */
   const [hintShown, setHintShown] = useState<HintUse | null>(null);
 
-  const startedAt = useRef(Date.now());
+  const startedAt = useRef(gameNow());
   const endedAt = useRef<number | null>(null);
   const meta = useRef<MoveMeta[]>([]);
   const columnsRef = useRef<HTMLDivElement>(null);
@@ -226,7 +233,7 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
       setTimeoutFlash(false);
       setDanger(0);
       if (isOver(game)) {
-        endedAt.current = Date.now();
+        endedAt.current = gameNow();
         if (game.winner !== null) {
           setLive(`${teams[game.winner].name} 4목 완성, 승리`);
           end.win(teams[game.winner]);
@@ -276,9 +283,11 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
     if (tap.armed !== null) sound.playPluck(Number(tap.armed) / (COLS - 1), 0.04);
   }, [tap.armed]);
 
-  // The focused column stays focused through a move; show its preview again once the next turn can play
+  // The focused column stays focused through a move; show its preview again once the next turn can play. A player on
+  // keys with nothing focused (the game's start) starts from the home column.
   useEffect(() => {
     if (!canAct) return;
+    focusForKeys(keyHome(), true);
     const el = document.activeElement;
     if (el instanceof HTMLElement && el.dataset.col && el.matches(':focus-visible')) setHover(Number(el.dataset.col));
   }, [canAct]);
@@ -309,7 +318,7 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
   const picked = canAct ? (armed ?? hover) : null;
   const shownPreview = picked !== null && canDrop(game, picked) ? picked : null;
   const turnColor = MEMBER_COLORS[team.color];
-  const elapsed = (endedAt.current ?? clock.now) - startedAt.current;
+  const elapsed = (endedAt.current ?? gameNow()) - startedAt.current;
   const timed = human && turnMs > 0 && !over;
   const turnLeft = clock.running ? clock.left : turnMs;
   const relaySize = team.members.length;
@@ -468,12 +477,14 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
                   onPointerEnter={(e) => {
                     if (e.pointerType === 'mouse' && canAct) setHover(open ? c : null);
                   }}
+                  data-key-home={c === homeCol || undefined}
                   onFocus={(e) => {
+                    setHomeCol(c);
                     // Keyboard focus previews; a tap also focuses, and must not count as its first tap
                     if (canAct && open && e.currentTarget.matches(':focus-visible')) setHover(c);
                   }}
                   onClick={(e) => onColumn(c, e)}
-                  className={`flex flex-col rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  className={`four-col flex flex-col rounded-xl outline-none ${
                     canAct && open ? 'cursor-pointer' : 'cursor-default'
                   } ${hint ? 'four-hint-col' : active ? 'bg-white/15 ring-2 ring-white/40' : ''}`}
                 >

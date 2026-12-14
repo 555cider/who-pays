@@ -11,8 +11,11 @@ import { exitKind, rankedResults, suspenseRankOrder } from '../shared/suspense';
  * and the last body left in the ring takes the bet rank. With a 꼴등 bet everyone pushed out is safe
  * and the last one standing pays; with a 1등 bet it is the classic knockout.
  *
- * When two bodies are left the game enters the final: both glide to the shikiri lines for a short
- * standoff, then fight on a ring that shrinks faster. Pure TS with fixed physics substeps
+ * Several winners (`count`, the bet ranks targetRank … targetRank+count-1): the game ends once `count` bodies are
+ * left in the ring, and those take the bet ranks together (nearer the centre first; nobody ranked them otherwise).
+ *
+ * When count+1 bodies are left the game enters the final: they glide to their marks (the shikiri lines for two)
+ * for a short standoff, then fight on a ring that shrinks faster. Pure TS with fixed physics substeps
  * (update(dt) → events), deterministic for a given random source, so it runs headless.
  *
  * World units: the ring starts with radius 1 around (0, 0).
@@ -21,15 +24,15 @@ import { exitKind, rankedResults, suspenseRankOrder } from '../shared/suspense';
 /** Physics substep (seconds) */
 export const STEP = 1 / 120;
 /** Ring stays full size this long after the start */
-export const SHRINK_DELAY = 3;
+export const SHRINK_DELAY = 0.6;
 /** Simulation hard cap: bodies still in the ring are ranked by distance from the centre */
 export const HARD_CAP = 60;
-/** Final standoff (two left): both glide to the shikiri lines and wait this long */
+/** Final standoff (count+1 left): the finalists glide to their marks and wait this long */
 export const STANDOFF = 1.6;
 /** Standoff spots as a share of the ring radius (matches the shikiri lines drawn by the view) */
 const STANDOFF_X = 0.3;
 /** Start positions as a share of the ring radius */
-const START_R = 0.62;
+const START_R = 0.8;
 /** Velocity damping per second (exp) */
 const DAMP = 1.6;
 /** Damping for bodies flying off the ring */
@@ -41,7 +44,7 @@ const PULL = 2.4;
 const RESTITUTION = 0.9;
 /** Extra impulse on top of the elastic bounce so hits feel punchy */
 const KNOCK_BONUS = 0.25;
-/** Final (two left): softer bounce and slower dashes, so it is a shoving match that lasts */
+/** Final (count+1 left): softer bounce and slower dashes, so it is a shoving match that lasts */
 const FINAL_BOUNCE = 0.35;
 const FINAL_DASH = 0.75;
 /** Ring shrinks this much faster in the final */
@@ -50,6 +53,16 @@ const FINAL_SHRINK = 1.8;
 const FINAL_SECONDS = 5.5;
 /** Final fight this long → sudden death: ring shrinks faster still and AI gets aggressive */
 const DUEL_GRACE = 5;
+/**
+ * Lull before the final: `from` seconds after the last ring-out (or the start) the pressure starts to build, and
+ * reaches its full strength `ramp` seconds later; at full pressure the AI dashes `aggr` harder. Three bodies are big
+ * and meet seldom (their only lull is before the first ring-out), so their pressure comes sooner and harder.
+ */
+function lullTiming(n: number): { from: number; ramp: number; aggr: number } {
+  return n <= 3 ? { from: 0.7, ramp: 2, aggr: 1.1 } : { from: 1, ramp: 3, aggr: 0.6 };
+}
+/** At full pressure the ring shrinks this much faster */
+const LULL_SHRINK = 1.5;
 /** Minimum closing speed that reports a hit event */
 const HIT_MIN = 0.45;
 /** Out bodies keep flying (visual) this long */
@@ -71,7 +84,7 @@ export interface SumoBody {
   /** 1 = first to leave the ring */
   outNo?: number;
   rank?: number;
-  /** 탈락 (worse than the bet rank) or 탈출 (better) — unset for the last one in the ring */
+  /** 탈락 (worse than the bet ranks) or 탈출 (better) — unset for the ones left in the ring */
   kind?: ExitKind;
   outAt?: number;
   /** Ranked by distance at the hard cap */
@@ -86,16 +99,16 @@ export interface SumoBody {
 
 export type SumoEvent =
   | { type: 'hit'; a: string; b: string; x: number; y: number; strength: number }
-  /** decisive: this ring-out leaves one body in the ring, so it also decides the bet rank */
+  /** decisive: this ring-out leaves `count` bodies in the ring, so it also decides the bet ranks */
   | { type: 'out'; id: string; rank: number; outNo: number; kind: ExitKind; decisive: boolean; x: number; y: number }
   | { type: 'shrink' }
-  /** Two bodies left: standoff starts */
-  | { type: 'final'; ids: [string, string] }
+  /** count+1 bodies left: standoff starts */
+  | { type: 'final'; ids: string[] }
   /** Standoff over: the final fight starts */
   | { type: 'fight' }
   | { type: 'suddenDeath' }
-  /** survivor = last body in the ring, it takes the bet rank */
-  | { type: 'finish'; survivor: string; rank: number; timeout: boolean };
+  /** survivors = the bodies left in the ring, they take the bet ranks from `rank` on (best first) */
+  | { type: 'finish'; survivors: string[]; rank: number; timeout: boolean };
 
 export function bodyRadius(n: number): number {
   if (n <= 3) return 0.17;
@@ -113,25 +126,30 @@ export class SumoGame {
   public readonly bodies: SumoBody[];
   public readonly baseR: number;
   public readonly minRing: number;
-  /** Ring stops shrinking here until two are left, so the final has room to fight */
+  /** Ring stops shrinking here until the final, so it has room to fight */
   public readonly finalRing: number;
-  /** Bet rank, taken by the last body left in the ring */
+  /** First bet rank, taken by the bodies left in the ring */
   public readonly targetRank: number;
+  /** Bet ranks from targetRank on: bodies left when the game ends */
+  public readonly count: number;
   /** Ranks handed to the 1st, 2nd … ring-out */
   public readonly order: number[];
   public ring = 1;
   public elapsed = 0;
-  public survivor = '';
+  /** Bodies left in the ring at the end, best rank first */
+  public survivors: string[] = [];
   public timedOut = false;
   public done = false;
-  /** Seconds of standoff left (>0 while both finalists glide to the shikiri lines) */
+  /** Seconds of standoff left (>0 while the finalists glide to their marks) */
   public standoff = 0;
-  /** Two bodies left */
+  /** count+1 bodies left */
   public final = false;
 
   private acc = 0;
   private outs = 0;
   private duelTime = 0;
+  /** Seconds since the last ring-out (or the start) */
+  private sinceOut = 0;
   private finishSent = false;
   private shrinkSent = false;
   private suddenSent = false;
@@ -140,16 +158,20 @@ export class SumoGame {
   private standoffTo: { x: number; y: number }[] = [];
   private readonly rng: Rng;
   private readonly shrinkRate: number;
+  private readonly lull: ReturnType<typeof lullTiming>;
 
-  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand) {
+  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand, targetCount = 1) {
     this.rng = rng;
     const n = participants.length;
     this.targetRank = Math.min(Math.max(1, Math.round(targetRank)), Math.max(1, n));
-    this.order = suspenseRankOrder(n, this.targetRank);
+    // someone has to get away: at most n-1 winners, and none past the last rank
+    this.count = Math.max(1, Math.min(Math.round(targetCount) || 1, n - this.targetRank + 1, n - 1));
+    this.order = suspenseRankOrder(n, this.targetRank, this.count);
     this.baseR = bodyRadius(n);
     this.minRing = this.baseR * 2.3;
     this.finalRing = Math.max(0.5, this.minRing * 1.6);
     this.shrinkRate = (1 - this.minRing) / shrinkDuration(n);
+    this.lull = lullTiming(n);
     const rot = this.rng() * Math.PI * 2;
     this.bodies = participants.map((p, seat) => {
       const a = rot + (seat / Math.max(1, n)) * Math.PI * 2;
@@ -165,12 +187,12 @@ export class SumoGame {
         vy: 0,
         alive: true,
         // first dashes are staggered so the opening is not one big pile-up
-        cooldown: 0.25 + this.rng() * 0.9,
+        cooldown: 0.15 + this.rng() * 0.5,
         dash: 0,
         dashAngle: a + Math.PI,
       };
     });
-    if (n === 2) this.final = true;
+    if (n >= 2 && n === this.count + 1) this.final = true;
     if (n <= 1) {
       this.done = true;
       const only = this.bodies[0];
@@ -179,7 +201,7 @@ export class SumoGame {
         only.outAt = 0;
         only.x = 0;
         only.y = 0;
-        this.survivor = only.participant.id;
+        this.survivors = [only.participant.id];
       }
     }
   }
@@ -200,7 +222,7 @@ export class SumoGame {
   /** Kind of the next ring-out ('out' 탈락 / 'safe' 탈출), undefined when none is left */
   get nextKind(): ExitKind | undefined {
     const r = this.order[this.outs];
-    return r === undefined ? undefined : exitKind(r, this.targetRank);
+    return r === undefined ? undefined : exitKind(r, this.targetRank, this.count);
   }
 
   /** Rank the next ring-out takes */
@@ -228,7 +250,7 @@ export class SumoGame {
     if (this.done) {
       if (!this.finishSent) {
         this.finishSent = true;
-        ev.push({ type: 'finish', survivor: this.survivor, rank: this.targetRank, timeout: this.timedOut });
+        ev.push({ type: 'finish', survivors: this.survivors, rank: this.targetRank, timeout: this.timedOut });
       }
       // let knocked-out bodies finish their flight
       this.acc += dt;
@@ -239,10 +261,9 @@ export class SumoGame {
       return ev;
     }
     if (this.final && !this.finalSent) {
-      // two players from the start: announce the final right away (no standoff, they already face off)
+      // count+1 players from the start: announce the final right away (no standoff, they already face off)
       this.finalSent = true;
-      const [a, b] = this.alive;
-      ev.push({ type: 'final', ids: [a.participant.id, b.participant.id] });
+      ev.push({ type: 'final', ids: this.alive.map((b) => b.participant.id) });
     }
     this.acc += dt;
     while (this.acc >= STEP && !this.done) {
@@ -259,7 +280,7 @@ export class SumoGame {
     if (this.standoff > 0) {
       this.flyOut(h);
       this.standoff = Math.max(0, this.standoff - h);
-      // ease both finalists onto the shikiri lines
+      // ease the finalists onto their marks
       const t = 1 - this.standoff / STANDOFF;
       const e = t >= 0.7 ? 1 : 1 - Math.pow(1 - t / 0.7, 3);
       alive.forEach((b, i) => {
@@ -273,7 +294,7 @@ export class SumoGame {
         b.dashAngle = Math.atan2(-to.y, -to.x);
       });
       if (this.standoff <= 0) {
-        // both charge at the same moment
+        // all charge at the same moment
         for (const b of alive) b.cooldown = 0.05 + this.rng() * 0.15;
         ev.push({ type: 'fight' });
       }
@@ -287,6 +308,10 @@ export class SumoGame {
       ev.push({ type: 'suddenDeath' });
     }
 
+    // a lull before the final builds pressure: the ring closes in faster and the AI pushes harder
+    this.sinceOut += h;
+    const lull = this.final ? 0 : Math.min(1, Math.max(0, (this.sinceOut - this.lull.from) / this.lull.ramp));
+
     // ring
     if (this.elapsed >= SHRINK_DELAY) {
       if (!this.shrinkSent) {
@@ -294,7 +319,7 @@ export class SumoGame {
         ev.push({ type: 'shrink' });
       }
       const finalRate = Math.max(this.shrinkRate * FINAL_SHRINK, (this.finalRing - this.minRing) / FINAL_SECONDS);
-      const rate = (this.final ? finalRate : this.shrinkRate) * (sudden ? 2 : 1);
+      const rate = (this.final ? finalRate : this.shrinkRate * (1 + LULL_SHRINK * lull)) * (sudden ? 2 : 1);
       this.ring = Math.max(this.final ? this.minRing : this.finalRing, this.ring - rate * h);
     }
 
@@ -303,6 +328,7 @@ export class SumoGame {
       1 +
       Math.min(0.5, this.elapsed / 40) +
       (this.final ? 0.15 : 0) +
+      this.lull.aggr * lull +
       (sudden ? 0.25 + Math.min(0.5, (this.duelTime - DUEL_GRACE) / 6) : 0);
 
     for (const b of alive) {
@@ -335,11 +361,12 @@ export class SumoGame {
     // ring-outs
     const outs = alive.filter((b) => Math.hypot(b.x, b.y) > this.ring);
     if (outs.length) {
-      // farther out leaves first; never drop the last body standing
+      // farther out leaves first; never drop the last `count` bodies standing
       outs.sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
-      if (outs.length >= alive.length) outs.pop();
-      // the final (two left) always gets played: from 3+ in the ring, don't let one frame skip it
-      const keep = alive.length > 2 ? Math.max(0, 2 - (alive.length - outs.length)) : 0;
+      outs.splice(Math.max(0, alive.length - this.count));
+      // the final (count+1 left) always gets played: from more in the ring, don't let one frame skip it
+      const finalists = this.count + 1;
+      const keep = alive.length > finalists ? Math.max(0, finalists - (alive.length - outs.length)) : 0;
       for (const b of outs.splice(outs.length - keep, keep)) {
         const d = Math.hypot(b.x, b.y) || 1;
         const ux = b.x / d;
@@ -352,13 +379,14 @@ export class SumoGame {
           b.vy -= uy * vout * 1.5;
         }
       }
+      if (outs.length) this.sinceOut = 0;
       for (const b of outs) {
         const rank = this.order[this.outs];
         this.outs++;
         b.alive = false;
         b.outNo = this.outs;
         b.rank = rank;
-        b.kind = exitKind(rank, this.targetRank);
+        b.kind = exitKind(rank, this.targetRank, this.count);
         b.outAt = this.elapsed;
         // fling outward so the fall reads clearly
         const d = Math.hypot(b.x, b.y) || 1;
@@ -374,14 +402,14 @@ export class SumoGame {
           rank,
           outNo: b.outNo,
           kind: b.kind,
-          decisive: this.outs === this.bodies.length - 1,
+          decisive: this.outs === this.bodies.length - this.count,
           x: b.x,
           y: b.y,
         });
       }
       const left = this.alive;
-      if (left.length === 1) this.finish(left[0], ev, false);
-      else if (left.length === 2 && !this.final) this.startFinal(left, ev);
+      if (left.length <= this.count) this.finish(left, ev, false);
+      else if (left.length === this.count + 1 && !this.final) this.startFinal(left, ev);
     }
 
     if (!this.done && this.elapsed >= HARD_CAP) this.timeout(ev);
@@ -391,17 +419,32 @@ export class SumoGame {
     this.final = true;
     this.finalSent = true;
     this.standoff = STANDOFF;
-    // face off across the shikiri lines (left/right); whoever is more to the left takes the left line
-    const [a, b] = left;
-    const off = Math.max(STANDOFF_X * this.ring, (a.r + b.r) / 2 + 0.06);
-    const side = a.x <= b.x ? -1 : 1;
     this.standoffFrom = left.map((o) => ({ x: o.x, y: o.y }));
-    this.standoffTo = [
-      { x: side * off, y: 0 },
-      { x: -side * off, y: 0 },
-    ];
-    const [l, r] = side < 0 ? [a, b] : [b, a];
-    ev.push({ type: 'final', ids: [l.participant.id, r.participant.id] });
+    if (left.length === 2) {
+      // face off across the shikiri lines (left/right); whoever is more to the left takes the left line
+      const [a, b] = left;
+      const off = Math.max(STANDOFF_X * this.ring, (a.r + b.r) / 2 + 0.06);
+      const side = a.x <= b.x ? -1 : 1;
+      this.standoffTo = [
+        { x: side * off, y: 0 },
+        { x: -side * off, y: 0 },
+      ];
+      const [l, r] = side < 0 ? [a, b] : [b, a];
+      ev.push({ type: 'final', ids: [l.participant.id, r.participant.id] });
+      return;
+    }
+    // three or more: evenly round the centre, each keeping its side (angle order) so nobody crosses
+    const m = left.length;
+    const rMax = Math.max(...left.map((o) => o.r));
+    const off = Math.max(STANDOFF_X * this.ring, (rMax + 0.03) / Math.sin(Math.PI / m));
+    const ang = (o: SumoBody) => Math.atan2(o.y, o.x);
+    const byAngle = [...left].sort((a, b) => ang(a) - ang(b));
+    const base = ang(byAngle[0]);
+    this.standoffTo = left.map((o) => {
+      const a = base + (byAngle.indexOf(o) / m) * Math.PI * 2;
+      return { x: Math.cos(a) * off, y: Math.sin(a) * off };
+    });
+    ev.push({ type: 'final', ids: byAngle.map((o) => o.participant.id) });
   }
 
   private dashAt(b: SumoBody, alive: SumoBody[], aggr: number) {
@@ -483,26 +526,30 @@ export class SumoGame {
     }
   }
 
-  private finish(last: SumoBody, ev: SumoEvent[], timeout: boolean) {
-    last.rank = this.targetRank;
-    last.outAt = this.elapsed;
-    this.survivor = last.participant.id;
+  /** The bodies left take the bet ranks, nearer the centre first */
+  private finish(left: SumoBody[], ev: SumoEvent[], timeout: boolean) {
+    const stay = [...left].sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y));
+    stay.forEach((b, i) => {
+      b.rank = this.targetRank + i;
+      b.outAt = this.elapsed;
+    });
+    this.survivors = stay.map((b) => b.participant.id);
     this.timedOut = timeout;
     this.done = true;
     this.finishSent = true;
-    ev.push({ type: 'finish', survivor: this.survivor, rank: this.targetRank, timeout });
+    ev.push({ type: 'finish', survivors: this.survivors, rank: this.targetRank, timeout });
   }
 
-  /** Hard cap: farther from the centre counts as leaving the ring first; the closest one stays */
+  /** Hard cap: farther from the centre counts as leaving the ring first; the closest `count` stay */
   private timeout(ev: SumoEvent[]) {
     const left = this.alive.sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
-    const stay = left.pop()!;
+    const stay = left.splice(Math.max(0, left.length - this.count));
     for (const b of left) {
       const rank = this.order[this.outs++];
       b.alive = false;
       b.judged = true;
       b.rank = rank;
-      b.kind = exitKind(rank, this.targetRank);
+      b.kind = exitKind(rank, this.targetRank, this.count);
       b.outAt = this.elapsed;
       b.vx = b.vy = 0;
     }
@@ -522,7 +569,9 @@ export class SumoGame {
               ? '판정 잔류'
               : this.bodies.length <= 1
                 ? '단독 출전'
-                : '최후의 1인',
+                : this.count > 1
+                  ? '끝까지 남음'
+                  : '최후의 1인',
     );
   }
 }

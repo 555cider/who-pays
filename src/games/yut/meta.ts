@@ -11,4 +11,5 @@ export const meta = defineGame({
   playAgainLabel: '윷놀이 재경기',
   rankSuffix: '도착',
   kind: 'luck',
+  multiWinners: true,
 });

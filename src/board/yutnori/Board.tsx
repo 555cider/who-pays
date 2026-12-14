@@ -3,6 +3,7 @@ import { CornerDownLeft, Flag, Layers, MousePointerClick, Plus, Swords, Undo2 } 
 import { MEMBER_COLORS } from '../../data/roster';
 import { STATION_XY } from '../../games/yut/engine';
 import { prefersReducedMotion } from '../../utils/motion';
+import { ARROWS } from '../shared/keyNav';
 import { LastMoveMark } from '../shared/TurnParts';
 import { useTwoTap } from '../shared/useTwoTap';
 import type { Team } from '../types';
@@ -27,6 +28,41 @@ const CORNER_NAMES = [
   { name: '뒷모', x: STATION_XY[10].x, top: true },
   { name: '찌모', x: STATION_XY[15].x, top: false },
 ];
+
+/**
+ * Arrow keys on the board: the nearest landing spot or piece that way, by where it is drawn (spatial navigation alone
+ * takes the arrows off the board or the wrong way along the board's lines). Nothing that way: → goes to the panel's
+ * results (`data-key-panel`), ↑ goes on to spatial navigation (the top bar), ← and ↓ stay (nothing lies there).
+ */
+function onBoardArrow(e: React.KeyboardEvent<HTMLDivElement>) {
+  const d = ARROWS[e.key];
+  const from = document.activeElement;
+  if (!d || e.altKey || e.ctrlKey || e.metaKey || !(from instanceof HTMLElement)) return;
+  const center = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  };
+  const o = center(from);
+  let best: HTMLElement | null = null;
+  let bestScore = Infinity;
+  for (const el of e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled])')) {
+    if (el === from) continue;
+    const c = center(el);
+    const along = (c.x - o.x) * d[0] + (c.y - o.y) * d[1];
+    const across = Math.abs((c.x - o.x) * d[1] - (c.y - o.y) * d[0]);
+    // Within about 60 degrees of the key's direction; straight ahead beats off to the side
+    if (along < 4 || across > along * 1.8) continue;
+    const score = along + across * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  if (!best && e.key === 'ArrowRight') best = document.querySelector<HTMLElement>('.board-frame [data-key-panel]');
+  if (!best && e.key === 'ArrowUp') return;
+  e.preventDefault();
+  best?.focus();
+}
 
 export const ptOf = (s: number): Pt => (s === FINISHED ? EXIT : s === HOME ? STATION_XY[0] : STATION_XY[s]);
 
@@ -358,13 +394,18 @@ export const Board: React.FC<{
   }, [armed, reset]);
   const keyOf = (t: Target) => `t${t.to}`;
   const shown = targets.find((t) => keyOf(t) === armed);
+  /** Where a player on keys starts (`data-key-home`): a capture if there is one, else the first spot */
+  const home = targets.find((t) => t.moves[0].captures.length) ?? targets[0];
   const land = (t: Target, e: React.MouseEvent) => press(keyOf(t), () => onTarget(t), e);
 
   return (
     <div
       ref={boxRef}
       {...pointer}
-      onClick={(e) => {
+      onKeyDown={onBoardArrow}
+      // On pointer up, not click: React gives an element with onClick a click listener, and spatial navigation (a TV
+      // remote) stops on any element that has one
+      onPointerUp={(e) => {
         if (!(e.target as HTMLElement).closest('button')) reset();
       }}
       className="board-surface relative w-full aspect-square rounded-3xl bg-white border border-slate-300 shadow-sm overflow-hidden"
@@ -436,6 +477,7 @@ export const Board: React.FC<{
         <button
           type="button"
           onClick={(e) => land(finish, e)}
+          data-key-home={finish === home || undefined}
           title={`도착 · ${finish.moves[0].pieces.length}동 들어옴`}
           className={`absolute z-[35] flex items-center gap-1 px-2 py-1 rounded-lg border-[3px] font-black text-xs sm:text-sm cursor-pointer ${
             shown === finish ? 'border-solid' : 'border-dashed bg-white hover:bg-slate-50'
@@ -474,6 +516,7 @@ export const Board: React.FC<{
               <button
                 type="button"
                 onClick={(e) => land(t, e)}
+                data-key-home={t === home || undefined}
                 title={`${tag ? `${tag.text} · ` : ''}${t.moves[0].path.length}칸 이동`}
                 className={`absolute rounded-full border-[3px] cursor-pointer ${on ? 'border-solid' : 'border-dashed hover:bg-black/5'}`}
                 style={{
@@ -534,6 +577,7 @@ export const Board: React.FC<{
             type="button"
             disabled={!can}
             onClick={(e) => (landing ? land(landing, e) : onStack(st.pos))}
+            data-key-ask={ask || undefined}
             title={
               landing ? `업기 · 고른 말을 ${name} 위로` : focus === st.pos ? `${name} · 다시 누르면 선택 해제` : name
             }

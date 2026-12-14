@@ -38,10 +38,17 @@ export interface QuizTiming {
   interludeSeconds?: number;
 }
 
-export type QuizPhase = 'interlude' | 'question' | 'reveal' | 'tiebreak-intro' | 'done';
+/**
+ * judge: the answer is on screen and the MC picks who shouted it first (or nobody). Used when the MC has no
+ * 진행자 창 and so learns the answer together with everyone else; time stands still until the pick.
+ */
+export type QuizPhase = 'interlude' | 'question' | 'judge' | 'reveal' | 'tiebreak-intro' | 'done';
+
+/** How the answer got on screen for judging: the MC showed it, or time ran out */
+export type QuizJudgeReason = 'shown' | 'timeout';
 
 /** Why the answer is on screen */
-export type QuizRevealBy = 'correct' | 'timeout' | 'skip' | 'all-wrong';
+export type QuizRevealBy = 'correct' | 'timeout' | 'skip' | 'all-wrong' | 'nobody';
 
 export interface QuizReveal {
   by: QuizRevealBy;
@@ -51,6 +58,8 @@ export interface QuizReveal {
   points: number;
   stage: number;
   tiebreak: boolean;
+  /** Picked after judging: stays until 다음 문제, and 취소 goes back to judging */
+  judged: boolean;
 }
 
 /** How a player's final rank was settled */
@@ -80,7 +89,12 @@ export type QuizEvent =
   | { type: 'correct'; playerId: string; points: number; stage: number; tiebreak: boolean }
   | { type: 'wrong'; playerId: string }
   | { type: 'unlock'; playerId: string }
+  /** Time ran out; with judgeOnTimeout the answer is then judged instead of revealed */
   | { type: 'timeout' }
+  /** The MC showed the answer for judging */
+  | { type: 'shown' }
+  /** Judged: nobody got it */
+  | { type: 'nobody'; timeout: boolean }
   | { type: 'skip'; allWrong: boolean }
   | { type: 'undo'; reveal: QuizReveal }
   | { type: 'tiebreak'; players: string[]; forRanks: [number, number] }

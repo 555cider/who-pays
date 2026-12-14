@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { MonitorUp } from 'lucide-react';
+import { isTv } from '../../utils/tv';
 import { hostLinkSupported, openHostWindow, useHostWindowOpen } from './hostLink';
 
 /**
  * Opens the 진행자 창. `setup`: explanation card on a quiz setup screen; `bar`: small button in the play screen.
- * Hidden on phone widths — the MC needs a laptop with the TV as a second screen.
+ * Hidden on phone widths (the MC needs a laptop with the TV as a second screen) and in the TV app (no second window).
  */
 export const HostWindowButton: React.FC<{ variant: 'setup' | 'bar' }> = ({ variant }) => {
   const open = useHostWindowOpen();
   const [blocked, setBlocked] = useState(false);
-  if (!hostLinkSupported) return null;
+  if (!hostLinkSupported || isTv) return null;
 
   const onClick = () => setBlocked(!openHostWindow());
 
@@ -25,23 +26,18 @@ export const HostWindowButton: React.FC<{ variant: 'setup' | 'bar' }> = ({ varia
               ? '진행자 창으로 이동'
               : '진행자 창은 이 창과 같은 화면에 열립니다. 노트북 화면으로 옮긴 뒤 정답 보기를 누르세요.'
         }
-        className={`hidden md:flex items-center gap-1.5 min-h-9 px-3 rounded-lg border text-xs font-bold cursor-pointer ${
-          open
-            ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-            : blocked
-              ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
-              : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
-        }`}
+        data-small
+        className={`quiz-btn max-md:hidden! ${open ? 'text-emerald-300' : blocked ? 'text-rose-300' : ''}`}
       >
-        <MonitorUp className="w-4 h-4" aria-hidden />
+        <MonitorUp aria-hidden />
         {open ? '진행자 창 열림' : blocked ? '팝업 차단됨' : '진행자 창'}
-        {open && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden />}
+        {open && <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden />}
       </button>
     );
   }
 
   return (
-    <div className="hidden sm:flex items-center gap-3 rounded-xl bg-stone-900 text-white px-4 py-3">
+    <div className="hidden sm:flex items-center gap-3 rounded-xl bg-stone-950/85 text-white px-4 py-3">
       <MonitorUp className="w-6 h-6 text-amber-400 shrink-0" aria-hidden />
       <div className="flex-1 min-w-0">
         <p className="font-black text-sm">정답은 공개 전까지 TV에 나오지 않습니다</p>

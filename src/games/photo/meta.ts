@@ -11,4 +11,5 @@ export const meta = defineGame({
   playAgainLabel: '퀴즈 재경기',
   rankSuffix: '확정',
   kind: 'quiz',
+  deviceFiles: true,
 });

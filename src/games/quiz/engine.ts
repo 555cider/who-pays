@@ -1,6 +1,15 @@
 import { Participant, GameResult } from '../../types';
 import { rand, Rng, shuffle } from '../../utils/random';
-import { QuizActionResult, QuizEvent, QuizPhase, QuizQuestion, QuizRankBy, QuizReveal, QuizTiming } from './types';
+import {
+  QuizActionResult,
+  QuizEvent,
+  QuizJudgeReason,
+  QuizPhase,
+  QuizQuestion,
+  QuizRankBy,
+  QuizReveal,
+  QuizTiming,
+} from './types';
 
 /**
  * MC-run quiz (초성 퀴즈, 인물 퀴즈). Answers are shouted out loud; the MC tells the engine
@@ -14,6 +23,11 @@ import { QuizActionResult, QuizEvent, QuizPhase, QuizQuestion, QuizRankBy, QuizR
  * open in the group; this repeats until the targetRank holder is known, at most
  * MAX_TIEBREAKS questions (or until the pool runs out), after which rng settles the rest.
  * Tiebreak answers do not change the score; they only settle the order.
+ *
+ * Judging (MC without the answer ahead of time, e.g. TV with a remote): showAnswer() stops the
+ * clock and puts the answer on screen; the MC then awards whoever shouted it first or calls
+ * skip() for nobody. With `judgeOnTimeout` the time-out also goes to judging. A judged reveal
+ * waits for next(), and undo() returns to judging.
  *
  * Questions beyond `questionCount` are the tiebreak pool.
  *
@@ -48,12 +62,16 @@ interface UndoState {
   stage: number;
   stageElapsed: number;
   lockedOut: string[];
+  /** Undo returns to judging (the pick was made after the answer was shown) */
+  judge: QuizJudgeReason | null;
 }
 
 export class QuizGame {
   public readonly players: QuizPlayer[];
   public phase: QuizPhase = 'interlude';
   public elapsed = 0;
+  /** Time-out goes to judging instead of a timed reveal (MC has no 진행자 창); may change mid-game */
+  public judgeOnTimeout = false;
 
   private readonly rng: Rng;
   private readonly timing: QuizTiming;
@@ -78,6 +96,7 @@ export class QuizGame {
   private locked = new Set<string>();
   private eligibleIds: string[] = [];
   private _reveal: QuizReveal | null = null;
+  private _judge: QuizJudgeReason = 'shown';
   private undoState: UndoState | null = null;
 
   private pending: QuizEvent[] = [];
@@ -199,6 +218,11 @@ export class QuizGame {
     return this.phase === 'reveal' ? this._reveal : null;
   }
 
+  /** Why the answer is being judged (judge phase only) */
+  get judgeReason(): QuizJudgeReason | null {
+    return this.phase === 'judge' ? this._judge : null;
+  }
+
   get canUndo(): boolean {
     return this.phase === 'reveal' && this.undoState !== null;
   }
@@ -220,18 +244,30 @@ export class QuizGame {
 
   // ---- MC actions ----
 
-  /** playerId shouted the right answer: points for the current stage, then the reveal */
+  /**
+   * playerId shouted the right answer: points for the current stage, then the reveal.
+   * While judging, the stage is the one the clock stopped in.
+   */
   award(playerId: string): QuizActionResult {
-    if (this.phase !== 'question') return 'wrong-phase';
+    if (this.phase !== 'question' && this.phase !== 'judge') return 'wrong-phase';
     if (!this.eligibleIds.includes(playerId)) return 'not-eligible';
     if (this.locked.has(playerId)) return 'locked-out';
+    const judged = this.phase === 'judge';
     this.undoState = this.snapshot();
     const p = this.player(playerId);
     const points = this.tiebreak ? 0 : this.stagePoints;
     if (this.tiebreak) p.tiebreakWins++;
     else p.score += points;
     this.pending.push({ type: 'correct', playerId, points, stage: this._stage, tiebreak: this.tiebreak });
-    this.toReveal({ by: 'correct', playerId, points, stage: this._stage, tiebreak: this.tiebreak });
+    this.toReveal({ by: 'correct', playerId, points, stage: this._stage, tiebreak: this.tiebreak, judged });
+    return 'ok';
+  }
+
+  /** 정답 공개 for judging: stop the clock and show the answer; award() or skip() follows */
+  showAnswer(): QuizActionResult {
+    if (this.phase !== 'question') return 'wrong-phase';
+    this.toJudge('shown');
+    this.pending.push({ type: 'shown' });
     return 'ok';
   }
 
@@ -247,7 +283,7 @@ export class QuizGame {
       // Nobody left to answer: show the answer; 취소 brings this last 오답 back.
       this.undoState = before;
       this.pending.push({ type: 'skip', allWrong: true });
-      this.toReveal({ by: 'all-wrong', points: 0, stage: this._stage, tiebreak: this.tiebreak });
+      this.toReveal({ by: 'all-wrong', points: 0, stage: this._stage, tiebreak: this.tiebreak, judged: false });
     }
     return 'ok';
   }
@@ -261,16 +297,29 @@ export class QuizGame {
     return 'ok';
   }
 
-  /** 패스: show the answer, nobody scores */
+  /** 패스: show the answer, nobody scores. While judging: 아무도 못 맞힘 */
   skip(): QuizActionResult {
+    if (this.phase === 'judge') {
+      const timeout = this._judge === 'timeout';
+      this.undoState = this.snapshot();
+      this.pending.push({ type: 'nobody', timeout });
+      this.toReveal({
+        by: timeout ? 'timeout' : 'nobody',
+        points: 0,
+        stage: this._stage,
+        tiebreak: this.tiebreak,
+        judged: true,
+      });
+      return 'ok';
+    }
     if (this.phase !== 'question') return 'wrong-phase';
     this.undoState = this.snapshot();
     this.pending.push({ type: 'skip', allWrong: false });
-    this.toReveal({ by: 'skip', points: 0, stage: this._stage, tiebreak: this.tiebreak });
+    this.toReveal({ by: 'skip', points: 0, stage: this._stage, tiebreak: this.tiebreak, judged: false });
     return 'ok';
   }
 
-  /** 다음 문제: leave the reveal, the interlude card or the tiebreak intro early */
+  /** 다음 문제: leave the reveal, the interlude card or the tiebreak intro early (not judging: pick first) */
   next(): QuizActionResult {
     if (this.phase === 'reveal') this.advance(this.pending);
     else if (this.phase === 'interlude') this.openQuestion(this.pending);
@@ -279,7 +328,7 @@ export class QuizGame {
     return 'ok';
   }
 
-  /** 취소: undo the action that revealed the answer and go back to the same stage and time */
+  /** 취소: undo the action that revealed the answer and go back to the same stage and time (or to judging) */
   undo(): QuizActionResult {
     if (this.phase !== 'reveal') return 'wrong-phase';
     const u = this.undoState;
@@ -295,8 +344,11 @@ export class QuizGame {
     this.locked = new Set(u.lockedOut);
     this.undoState = null;
     this._reveal = null;
-    this.phase = 'question';
-    this.phaseElapsed = 0;
+    if (u.judge) this.toJudge(u.judge);
+    else {
+      this.phase = 'question';
+      this.phaseElapsed = 0;
+    }
     this.pending.push({ type: 'undo', reveal: r });
     return 'ok';
   }
@@ -327,7 +379,12 @@ export class QuizGame {
         } else {
           ev.push({ type: 'timeout' });
           this.undoState = null;
-          this.toReveal({ by: 'timeout', points: 0, stage: this._stage, tiebreak: this.tiebreak });
+          // A shout in the last second still counts: the MC judges it once the answer is out.
+          if (this.judgeOnTimeout) {
+            this.stageElapsed = this.timing.stageSeconds[this._stage] ?? 0;
+            this.toJudge('timeout');
+          } else
+            this.toReveal({ by: 'timeout', points: 0, stage: this._stage, tiebreak: this.tiebreak, judged: false });
         }
       }
     } else {
@@ -362,7 +419,9 @@ export class QuizGame {
   // ---- internals ----
 
   private pauseLength(): number {
-    if (this.phase === 'reveal') return this.timing.revealSeconds;
+    // Judging and a judged reveal wait for the MC
+    if (this.phase === 'judge') return Infinity;
+    if (this.phase === 'reveal') return this._reveal?.judged ? Infinity : this.timing.revealSeconds;
     if (this.phase === 'interlude') return this.timing.interludeSeconds ?? INTERLUDE;
     if (this.phase === 'tiebreak-intro') return TIEBREAK_INTRO;
     return 0;
@@ -373,12 +432,23 @@ export class QuizGame {
   }
 
   private snapshot(): UndoState {
-    return { stage: this._stage, stageElapsed: this.stageElapsed, lockedOut: [...this.locked] };
+    return {
+      stage: this._stage,
+      stageElapsed: this.stageElapsed,
+      lockedOut: [...this.locked],
+      judge: this.phase === 'judge' ? this._judge : null,
+    };
   }
 
   private toReveal(r: QuizReveal) {
     this._reveal = r;
     this.phase = 'reveal';
+    this.phaseElapsed = 0;
+  }
+
+  private toJudge(reason: QuizJudgeReason) {
+    this._judge = reason;
+    this.phase = 'judge';
     this.phaseElapsed = 0;
   }
 

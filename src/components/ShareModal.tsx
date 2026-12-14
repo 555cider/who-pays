@@ -1,8 +1,10 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X, Copy, Check, Share2, Users, Info } from 'lucide-react';
 import { Participant } from '../types';
 import { membersLink } from '../data/rosterLink';
 import { APP_NAME } from '../brand';
+import { useBackLayer } from '../hooks/useBackLayer';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -35,6 +37,9 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, members
   const localNote = localAddressNote();
   const [withMembers, setWithMembers] = useState(true);
   const [copy, setCopy] = useState<'idle' | 'done' | 'failed'>('idle');
+  const boxRef = useRef<HTMLDivElement>(null);
+  useBackLayer(isOpen, onClose);
+  useDialogFocus(boxRef, isOpen);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -76,6 +81,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, members
       }}
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -1,32 +1,43 @@
 import React, { useEffect, useRef } from 'react';
 import { CircleAlert } from 'lucide-react';
+import { useBackLayer } from '../hooks/useBackLayer';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 
 /**
- * Asked when the browser's / phone's back button is pressed in a board game. Keys stop here while it is open, so the
- * game under it (Space throws the yut) doesn't react; Esc keeps playing.
+ * Asked when the back button (browser, phone, TV remote) is pressed in a game. Opens on 계속 (the safe side); back
+ * again or Esc keeps playing. Left / right arrows move between the two buttons. Keys stop here while it is open, so
+ * the game under it (Space throws the yut, Enter moves a quiz on) doesn't react; the focused button still gets its
+ * Enter / Space press.
  */
 export const LeaveGameDialog: React.FC<{ onStay: () => void; onLeave: () => void }> = ({ onStay, onLeave }) => {
+  const boxRef = useRef<HTMLDivElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
   const leaveRef = useRef<HTMLButtonElement>(null);
+  useBackLayer(true, onStay);
+  useDialogFocus(boxRef, true, stayRef);
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
-    stayRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       e.stopPropagation();
+      const other = () => (document.activeElement === stayRef.current ? leaveRef : stayRef).current?.focus();
       if (e.key === 'Escape') {
         e.preventDefault();
         onStay();
       } else if (e.key === 'Tab') {
-        // Focus stays on the two buttons
         e.preventDefault();
-        (document.activeElement === stayRef.current ? leaveRef : stayRef).current?.focus();
+        other();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        leaveRef.current?.focus();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stayRef.current?.focus();
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // Nothing above or below the two buttons
+        e.preventDefault();
       }
     };
     window.addEventListener('keydown', onKey, true);
-    return () => {
-      window.removeEventListener('keydown', onKey, true);
-      before?.focus?.();
-    };
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onStay]);
 
   return (
@@ -35,6 +46,7 @@ export const LeaveGameDialog: React.FC<{ onStay: () => void; onLeave: () => void
       onClick={onStay}
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="leave-game-title"

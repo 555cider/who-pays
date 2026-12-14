@@ -18,6 +18,10 @@ import { exitKind, rankedResults, suspenseRankOrder } from '../shared/suspense';
  * shorter reveals. The final round (two players, two cups) is a duel: the first player chooses, the
  * other gets the remaining cup and both are lifted together after a long drumroll.
  *
+ * Several winners (targetCount k ≥ 2, the ranks targetRank … targetRank+k-1): the final round has k+1 players and
+ * k+1 cups. Everyone picks in turn without lifting (the last one gets the cup left over), then all cups are lifted
+ * together; the k who missed the special cup take the band (a 꼴등 band: the k without the 통과 cup pay).
+ *
  * Fairness: the special slot is uniform and hidden, the order is a uniform shuffle of everyone
  * alive, so every player has the same 1/(alive) chance to take this round's rank.
  *
@@ -58,7 +62,7 @@ export interface CupsPlayer {
   alive: boolean;
   /** Round in which this player found the special cup */
   exitNo?: number;
-  /** 'out' = 꽝 (worse than the bet), 'safe' = 통과 (better), 'last' = the one left (bet rank) */
+  /** 'out' = 꽝 (worse than the bet), 'safe' = 통과 (better), 'last' = left at the end (a paying rank) */
   exit?: CupKind | 'last';
   rank?: number;
   outAt?: number;
@@ -91,7 +95,8 @@ export type CupsEvent =
   | { type: 'pick'; player: string; cup: number; auto: boolean; forced: boolean }
   | { type: 'reveal'; player: string; cup: number; special: boolean }
   | { type: 'exit'; player: string; rank: number; kind: CupKind; exitNo: number }
-  | { type: 'finish'; last: string; rank: number };
+  /** The players left take the band from `rank`, best rank first */
+  | { type: 'finish'; lasts: string[]; rank: number };
 
 export type CupsPhase = 'shuffle' | 'turn' | 'lift' | 'reveal' | 'done';
 
@@ -100,10 +105,12 @@ export type PickResult = 'ok' | 'not-turn' | 'wrong-player' | 'bad-cup' | 'opene
 export class CupsGame {
   public readonly players: CupsPlayer[];
   public readonly targetRank: number;
+  /** Paying ranks from targetRank (당첨 인원) */
+  public readonly targetCount: number;
   public phase: CupsPhase = 'shuffle';
   public elapsed = 0;
   public round = 0;
-  /** Total rounds of this game (n - 1) */
+  /** Total rounds of this game (n - targetCount) */
   public readonly totalRounds: number;
   public cups: Cup[] = [];
   /** Pick order of this round (player ids) */
@@ -118,15 +125,15 @@ export class CupsGame {
   public swaps: [number, number][] = [];
   /** Cup being lifted / just revealed (-1 = none) */
   public activeCup = -1;
-  /** Final duel: the second player's cup, lifted together with activeCup (-1 = none) */
+  /** Final round: the last player's cup, given once every other finalist has picked (-1 = none) */
   public pairCup = -1;
   /** Rank the special cup hands out this round */
   public roundRank = 0;
   public roundKind: CupKind = 'out';
-  /** This round is the final two-cup duel */
+  /** This round is the final one: targetCount + 1 players and cups, lifted together */
   public final = false;
-  /** Player left at the end, takes the bet rank */
-  public last = '';
+  /** Players left at the end, take the paying ranks (best rank first) */
+  public lasts: string[] = [];
 
   private readonly rng: Rng;
   private readonly rankOrder: number[];
@@ -136,11 +143,12 @@ export class CupsGame {
   private finishSent = false;
   private pending: CupsEvent[] = [];
 
-  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand) {
+  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand, targetCount = 1) {
     this.rng = rng;
     const n = participants.length;
-    this.targetRank = Math.min(Math.max(1, Math.round(targetRank) || 1), Math.max(1, n));
-    this.rankOrder = suspenseRankOrder(n, this.targetRank);
+    this.targetCount = Math.max(1, Math.min(Math.round(targetCount) || 1, n - 1));
+    this.targetRank = Math.min(Math.max(1, Math.round(targetRank) || 1), Math.max(1, n - this.targetCount + 1));
+    this.rankOrder = suspenseRankOrder(n, this.targetRank, this.targetCount);
     this.totalRounds = this.rankOrder.length;
     this.players = participants.map((p, seat) => ({ participant: p, seat, alive: true }));
     if (this.players.length <= 1) {
@@ -150,7 +158,7 @@ export class CupsGame {
         only.rank = 1;
         only.exit = 'last';
         only.outAt = 0;
-        this.last = only.participant.id;
+        this.lasts = [only.participant.id];
       }
     } else {
       this.startRound(this.pending);
@@ -218,7 +226,7 @@ export class CupsGame {
     if (this.phase === 'done') {
       if (!this.finishSent) {
         this.finishSent = true;
-        ev.push({ type: 'finish', last: this.last, rank: this.targetRank });
+        ev.push({ type: 'finish', lasts: this.lasts, rank: this.targetRank });
       }
       return ev;
     }
@@ -238,7 +246,7 @@ export class CupsGame {
     if (this.phase === 'shuffle') {
       this.startTurn(0, ev);
     } else if (this.phase === 'lift') {
-      const lifted = this.pairCup >= 0 ? [this.activeCup, this.pairCup] : [this.activeCup];
+      const lifted = this.final ? this.cups.map((c) => c.index) : [this.activeCup];
       let finder = '';
       for (const i of lifted) {
         const cup = this.cups[i];
@@ -250,10 +258,10 @@ export class CupsGame {
       else this.setPhase('reveal', this.cups.length >= QUICK_CUPS ? QUICK_MISS_TIME : MISS_TIME);
     } else if (this.phase === 'reveal') {
       const found = this.cups.some((c) => c.special);
-      if (found && this.alive.length <= 1) {
+      if (found && this.alive.length <= this.targetCount) {
         this.phase = 'done';
         this.finishSent = true;
-        ev.push({ type: 'finish', last: this.last, rank: this.targetRank });
+        ev.push({ type: 'finish', lasts: this.lasts, rank: this.targetRank });
       } else if (found) this.startRound(ev);
       else this.startTurn(this.turnNo + 1, ev);
     }
@@ -271,8 +279,8 @@ export class CupsGame {
     const prevKind = this.round > 0 ? this.roundKind : undefined;
     this.round++;
     this.roundRank = this.rankOrder[this.round - 1];
-    this.roundKind = exitKind(this.roundRank, this.targetRank);
-    this.final = alive.length === 2;
+    this.roundKind = exitKind(this.roundRank, this.targetRank, this.targetCount);
+    this.final = alive.length === this.targetCount + 1;
     const m = Math.min(alive.length, MAX_CUPS);
     this.cups = Array.from({ length: m }, (_, index) => ({ index, opened: false }));
     this.specialCup = randInt(m, this.rng);
@@ -324,14 +332,20 @@ export class CupsGame {
     cup.openedBy = player;
     this.activeCup = cupIndex;
     ev.push({ type: 'pick', player, cup: cupIndex, auto, forced });
-    if (this.final && this.turnNo === 0) {
-      // Duel: the other player takes the remaining cup and both are lifted together.
-      const other = this.cups.find((c) => !c.opened)!;
-      const second = this.order[1];
+    if (this.final) {
+      // Final round: the pick stays down until everyone has one; the last player takes the cup left over and all
+      // cups are lifted together.
+      const closed = this.closedCups;
+      if (closed.length > 1) {
+        this.startTurn(this.turnNo + 1, ev);
+        return;
+      }
+      const other = closed[0];
+      const lastPicker = this.order[this.turnNo + 1];
       other.opened = true;
-      other.openedBy = second;
+      other.openedBy = lastPicker;
       this.pairCup = other.index;
-      ev.push({ type: 'pick', player: second, cup: other.index, auto: true, forced: true });
+      ev.push({ type: 'pick', player: lastPicker, cup: other.index, auto: true, forced: true });
       this.setPhase('lift', FINAL_LIFT_TIME);
       return;
     }
@@ -348,12 +362,15 @@ export class CupsGame {
     ev.push({ type: 'exit', player: id, rank: this.roundRank, kind: this.roundKind, exitNo: this.round });
 
     const alive = this.alive;
-    if (alive.length === 1) {
-      const last = alive[0];
-      last.rank = this.targetRank;
-      last.exit = 'last';
-      last.outAt = this.elapsed;
-      this.last = last.participant.id;
+    if (alive.length === this.targetCount) {
+      // The band left over: in random order when there are several (they missed the special cup together)
+      const band = shuffle(alive, this.rng);
+      band.forEach((last, i) => {
+        last.rank = this.targetRank + i;
+        last.exit = 'last';
+        last.outAt = this.elapsed;
+      });
+      this.lasts = band.map((p) => p.participant.id);
     }
     this.setPhase('reveal', this.final ? FINAL_REVEAL_TIME : EXIT_TIME);
   }

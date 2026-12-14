@@ -1,9 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Check, Flame, Megaphone, Play, Swords, TrendingDown } from 'lucide-react';
-import { GameViewProps, GameResult } from '../../types';
+import { Check } from 'lucide-react';
+import { GameViewProps, GameResult, Participant } from '../../types';
 import { GameShell } from '../shared/GameShell';
-import { HostWindowButton } from '../quiz/HostWindowButton';
 import { QuizPlay } from '../quiz/QuizPlay';
+import { QuizCountPicker, QuizSetupStage } from '../quiz/QuizSetup';
 import { QuizQuestion, QuizTiming } from '../quiz/types';
 import { CHOSUNG_BANK, CHOSUNG_CATEGORIES, ChosungCategory } from './bank';
 import { ChosungPrompt } from './ChosungPrompt';
@@ -37,9 +37,10 @@ function allCategories(): ChosungCategory[] {
 }
 
 const Setup: React.FC<{
+  participants: Participant[];
   onStart: (questions: QuizQuestion[], count: number) => void;
   onCancel: () => void;
-}> = ({ onStart, onCancel }) => {
+}> = ({ participants, onStart, onCancel }) => {
   const cats = useMemo(allCategories, []);
   const counts = useMemo(() => countByCategory(CHOSUNG_BANK), []);
   const [picked, setPicked] = useState<ChosungCategory[]>(() => loadCategories(cats));
@@ -75,105 +76,49 @@ const Setup: React.FC<{
 
   return (
     <GameShell game={meta} count={-1} goText="" onCancel={onCancel}>
-      <div className="flex flex-col gap-3 sm:gap-4">
-        <section className="rounded-[1.75rem] border-2 border-amber-300/80 bg-amber-100/60 p-3 sm:p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg sm:text-xl font-black text-stone-900">분야</h2>
-            <button
-              type="button"
-              onClick={toggleAll}
-              className="min-h-10 px-3 rounded-lg bg-white border border-amber-300 text-xs sm:text-sm font-bold text-amber-900 hover:bg-amber-50 cursor-pointer"
-            >
-              {allOn ? '전체 해제' : '전체 선택'}
-            </button>
-          </div>
-          <ul className="mt-3 flex flex-wrap gap-2" aria-label="분야 선택">
-            {cats.map((c) => {
-              const on = picked.includes(c);
-              const k = counts.get(c) ?? 0;
-              return (
-                <li key={c}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => toggle(c)}
-                    className={`flex items-center gap-1.5 min-h-11 px-3.5 rounded-full border-2 text-sm sm:text-base font-bold transition-colors cursor-pointer ${
-                      on
-                        ? 'bg-stone-900 border-stone-900 text-white'
-                        : 'bg-white border-amber-200 text-stone-500 hover:border-amber-400'
-                    }`}
-                  >
-                    {on && <Check className="w-4 h-4 text-amber-300" aria-hidden />}
-                    {c}
-                    <span className={`text-xs tabular-nums ${on ? 'text-stone-300' : 'text-stone-400'}`}>{k}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h2 className="text-lg sm:text-xl font-black text-stone-900">문제 수</h2>
-            <div role="group" aria-label="문제 수" className="flex rounded-xl bg-white border border-amber-300 p-1">
-              {COUNT_OPTIONS.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  aria-pressed={count === o}
-                  onClick={() => pickCount(o)}
-                  className={`min-w-14 min-h-10 px-3 rounded-lg text-sm font-black tabular-nums cursor-pointer ${
-                    count === o ? 'bg-amber-400 text-stone-900' : 'text-stone-500 hover:bg-amber-50'
-                  }`}
-                >
-                  {o}
+      <QuizSetupStage
+        participants={participants}
+        pointsRule="글자가 드러날수록 3점, 2점, 1점"
+        spare={available > mainCount}
+        host
+        focusStart
+        startDisabled={available === 0}
+        onStart={start}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="quiz-setup-title">분야</h2>
+          <button type="button" onClick={toggleAll} data-small className="quiz-btn">
+            {allOn ? '전체 해제' : '전체 선택'}
+          </button>
+        </div>
+        <ul className="flex flex-wrap gap-2" aria-label="분야 선택">
+          {cats.map((c) => {
+            const on = picked.includes(c);
+            return (
+              <li key={c}>
+                <button type="button" aria-pressed={on} onClick={() => toggle(c)} className="quiz-pill">
+                  {on && <Check aria-hidden />}
+                  {c}
+                  <small>{counts.get(c) ?? 0}</small>
                 </button>
-              ))}
-            </div>
-            <span className={`text-sm font-bold ${available ? 'text-stone-600' : 'text-rose-600'}`}>
-              {available === 0
-                ? '선택한 분야에 문제가 없습니다'
-                : available < count
-                  ? `문제가 ${available}개뿐이라 ${mainCount}문제로 진행합니다`
-                  : `선택한 분야 문제 ${available}개`}
-            </span>
-          </div>
-        </section>
-
-        <section className="rounded-2xl bg-white/95 border border-amber-200 p-3 sm:p-4">
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 text-sm font-bold text-stone-700">
-            <li className="flex items-start gap-2">
-              <Megaphone className="w-5 h-5 shrink-0 text-amber-600" aria-hidden />
-              <span className="break-keep">아는 사람이 외치고, 진행자가 그 사람 이름을 누릅니다</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <TrendingDown className="w-5 h-5 shrink-0 text-amber-600" aria-hidden />
-              <span className="break-keep">글자가 드러날수록 3점, 2점, 1점</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <Flame className="w-5 h-5 shrink-0 text-rose-600" aria-hidden />
-              <span className="break-keep">마지막 문제는 점수 2배</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <Swords className="w-5 h-5 shrink-0 text-stone-700" aria-hidden />
-              <span className="break-keep">
-                {available > mainCount ? '당첨 등수가 동점이면 연장 문제' : '당첨 등수가 동점이면 추첨'}
-              </span>
-            </li>
-          </ul>
-        </section>
-
-        <HostWindowButton variant="setup" />
-
-        <button
-          type="button"
-          onClick={start}
-          disabled={available === 0}
-          className="self-stretch sm:self-center flex items-center justify-center gap-2 min-h-14 px-10 rounded-2xl bg-amber-400 text-stone-900 text-lg font-black shadow-md hover:bg-amber-300 active:bg-amber-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-        >
-          <Play className="w-5 h-5 fill-current" aria-hidden />
-          퀴즈 시작
-        </button>
-      </div>
+              </li>
+            );
+          })}
+        </ul>
+        <QuizCountPicker
+          options={COUNT_OPTIONS}
+          value={count}
+          onPick={pickCount}
+          warn={!available}
+          note={
+            available === 0
+              ? '선택한 분야에 문제가 없습니다'
+              : available < count
+                ? `문제가 ${available}개뿐이라 ${mainCount}문제로 진행합니다`
+                : `선택한 분야 문제 ${available}개`
+          }
+        />
+      </QuizSetupStage>
     </GameShell>
   );
 };
@@ -190,7 +135,14 @@ export const ChosungView: React.FC<GameViewProps> = (props) => {
     },
     [game, onFinish],
   );
-  if (!game) return <Setup onCancel={props.onCancel} onStart={(questions, count) => setGame({ questions, count })} />;
+  if (!game)
+    return (
+      <Setup
+        participants={props.participants}
+        onCancel={props.onCancel}
+        onStart={(questions, count) => setGame({ questions, count })}
+      />
+    );
   return (
     <QuizPlay
       {...props}

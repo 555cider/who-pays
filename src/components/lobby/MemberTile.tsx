@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Pencil } from 'lucide-react';
+import { Check, Flame, Pencil } from 'lucide-react';
 import { Participant } from '../../types';
 import { colorOf } from '../../data/roster';
 import { MemberCharacter } from '../character/MemberCharacter';
@@ -8,10 +8,14 @@ interface MemberTileProps {
   member: Participant;
   onToggle: () => void;
   onEdit: () => void;
+  /** Times stuck with the bet today; undefined = no record today (no line at all) */
+  wins?: number;
+  /** Rounds in a row this member got stuck with, shown from 2 */
+  streak?: number;
 }
 
 /** A member in the lobby grid: tap to play or sit out, pencil to edit */
-export const MemberTile: React.FC<MemberTileProps> = ({ member, onToggle, onEdit }) => {
+export const MemberTile: React.FC<MemberTileProps> = ({ member, onToggle, onEdit, wins, streak = 0 }) => {
   const on = member.selected;
   const c = colorOf(member);
   return (
@@ -46,7 +50,19 @@ export const MemberTile: React.FC<MemberTileProps> = ({ member, onToggle, onEdit
         >
           {member.name}
         </span>
+        {/* 0 keeps its height hidden, so every tile in the row lines up */}
+        {wins !== undefined && (
+          <span className={`mt-0.5 text-xs font-extrabold text-slate-600 tabular-nums ${wins ? '' : 'invisible'}`}>
+            <b className="text-sm font-black text-slate-900">{wins}</b>번 당첨
+          </span>
+        )}
       </button>
+      {streak >= 2 && (
+        <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 z-[2] flex items-center gap-0.5 pl-1.5 pr-2 py-px rounded-full bg-white border-2 border-rose-400 text-rose-600 text-[11px] font-black whitespace-nowrap pointer-events-none">
+          <Flame className="w-3 h-3" aria-hidden />
+          {streak}연속
+        </span>
+      )}
       <button
         type="button"
         onClick={onEdit}

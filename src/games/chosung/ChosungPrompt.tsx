@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Lightbulb } from 'lucide-react';
+import { useTimers } from '../shared/GameShell';
+import { useElementSize } from '../shared/hooks';
 import { chosungCells, revealCount, revealOrder } from '../quiz/hangul';
 import { flip, popIn } from '../quiz/motion';
 import { quizSfx } from '../quiz/sfx';
@@ -8,15 +10,34 @@ import { QuizPromptContext } from '../quiz/QuizPlay';
 /** Delay between tiles popping in (ms) */
 const POP_STEP = 70;
 
-/** Tile size by syllable count (phone / desktop) */
-function tileClass(len: number): string {
-  if (len <= 4) return 'w-[4.5rem] h-[4.5rem] text-5xl rounded-2xl sm:w-28 sm:h-28 sm:text-7xl sm:rounded-3xl';
-  if (len <= 6) return 'w-12 h-12 text-[2rem] rounded-xl sm:w-24 sm:h-24 sm:text-6xl sm:rounded-3xl';
-  if (len <= 9) return 'w-10 h-10 text-2xl rounded-xl sm:w-20 sm:h-20 sm:text-5xl sm:rounded-2xl';
-  return 'w-8 h-8 text-xl rounded-lg sm:w-14 sm:h-14 sm:text-4xl sm:rounded-2xl';
+/** Between tiles, words and lines, as a share of the tile */
+const GAP = 0.08;
+const WORD_GAP = 0.42;
+const LINE_GAP = 0.14;
+
+/**
+ * The biggest tiles that fit a `w` × `h` area: the words (tile counts) on one to three lines, broken where the longest
+ * line is shortest. Returns the tile size and how many words each line takes.
+ */
+function fitTiles(words: number[], w: number, h: number): { size: number; lines: number[] } {
+  const widthOf = (ws: number[]) => ws.reduce((a, n) => a + n + (n - 1) * GAP, 0) + (ws.length - 1) * WORD_GAP;
+  let best = { size: 0, lines: [words.length] };
+  const tryLines = (lines: number[]) => {
+    let at = 0;
+    const widest = Math.max(...lines.map((k) => widthOf(words.slice(at, (at += k)))));
+    const size = Math.min(w / widest, h / (lines.length + (lines.length - 1) * LINE_GAP));
+    if (size > best.size) best = { size, lines };
+  };
+  const n = words.length;
+  tryLines([n]);
+  for (let i = 1; i < n; i++) {
+    tryLines([i, n - i]);
+    for (let j = 1; j < n - i; j++) tryLines([i, j, n - i - j]);
+  }
+  return best;
 }
 
-const Tile: React.FC<{ text: string; revealed: boolean; order: number; size: string }> = ({
+const Tile: React.FC<{ text: string; revealed: boolean; order: number; size: number }> = ({
   text,
   revealed,
   order,
@@ -34,16 +55,16 @@ const Tile: React.FC<{ text: string; revealed: boolean; order: number; size: str
   return (
     <span
       ref={ref}
-      className={`flex items-center justify-center font-black leading-none border-b-4 shadow-sm ${size} ${
-        revealed ? 'bg-amber-400 border-amber-600 text-stone-900' : 'bg-white border-amber-300 text-stone-800'
-      }`}
+      className="quiz-tile"
+      data-open={revealed || undefined}
+      style={{ width: size, height: size, fontSize: size * 0.72 }}
     >
       {text}
     </span>
   );
 };
 
-/** 초성 tiles grouped by word; revealed syllables replace their 초성 tile */
+/** 초성 tiles grouped by word, as big as the sign allows; revealed syllables replace their 초성 tile */
 export const ChosungPrompt: React.FC<QuizPromptContext> = ({ question, stage, showAnswer }) => {
   const answer = question.answer;
   const order = useMemo(() => revealOrder(answer), [answer]);
@@ -53,42 +74,54 @@ export const ChosungPrompt: React.FC<QuizPromptContext> = ({ question, stage, sh
   }, [order, stage, showAnswer]);
   const words = chosungCells(answer, shown);
   const len = words.reduce((a, w) => a + w.length, 0);
-  const size = tileClass(len);
+  const later = useTimers();
+  const areaRef = useRef<HTMLDivElement>(null);
+  const area = useElementSize(areaRef);
+  const { size, lines } = fitTiles(
+    words.map((w) => w.length),
+    area.w,
+    area.h,
+  );
   const hint = question.prompt.kind === 'chosung' ? question.prompt.hint : undefined;
   const showHint = !!hint && (stage >= 2 || showAnswer);
 
   useEffect(() => {
-    const ids = Array.from({ length: len }, (_, i) => setTimeout(() => quizSfx.pop(i), i * POP_STEP));
-    return () => ids.forEach(clearTimeout);
+    for (let i = 0; i < len; i++) later(() => quizSfx.pop(i), i * POP_STEP);
     // once per question
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answer]);
 
   let k = 0;
+  let at = 0;
   return (
-    <div className="flex flex-col items-center gap-3 sm:gap-5">
+    <div className="quiz-tiles">
       <div
-        className="flex flex-wrap justify-center gap-x-4 gap-y-2 sm:gap-x-8 sm:gap-y-4"
+        ref={areaRef}
+        className="quiz-tiles-area"
+        style={{ gap: size * LINE_GAP }}
         role="img"
         aria-label={showAnswer ? `정답 ${answer}` : `초성 ${words.map((w) => w.map((c) => c.text).join('')).join(' ')}`}
       >
-        {words.map((w, wi) => (
-          <div key={wi} className="flex gap-1 sm:gap-2" aria-hidden>
-            {w.map((c) => {
-              const i = k++;
-              return <Tile key={i} text={c.text} revealed={c.revealed} order={i} size={size} />;
-            })}
+        {lines.map((count, li) => (
+          <div key={li} className="flex justify-center" style={{ gap: size * WORD_GAP }} aria-hidden>
+            {words.slice(at, (at += count)).map((w, wi) => (
+              <div key={wi} className="flex" style={{ gap: size * GAP }}>
+                {w.map((c) => {
+                  const i = k++;
+                  return <Tile key={i} text={c.text} revealed={c.revealed} order={i} size={size} />;
+                })}
+              </div>
+            ))}
           </div>
         ))}
       </div>
-      <div className={`min-h-8 sm:min-h-10 flex items-center ${showHint ? '' : 'invisible'}`}>
-        {hint && (
-          <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 border border-amber-300 text-sm sm:text-lg font-bold text-amber-900 break-keep">
-            <Lightbulb className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 text-amber-500" aria-hidden />
-            {hint}
-          </span>
-        )}
-      </div>
+      {/* Its line is kept from the start, so the tiles do not shrink when it shows */}
+      {hint && (
+        <p className={`quiz-hint ${showHint ? '' : 'invisible'}`}>
+          <Lightbulb aria-hidden />
+          {hint}
+        </p>
+      )}
     </div>
   );
 };

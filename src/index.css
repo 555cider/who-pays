@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import './games/stage/stage.css';
 
 @layer utilities {
   /* Running bounce keyframes */
@@ -161,7 +162,87 @@
   animation: pop-in 0.35s ease-out both;
 }
 
+/* Full-screen bet reveal (RevealOverlay); sizes in its `--u` unit */
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes reveal-flash {
+  from {
+    opacity: 0.9;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes reveal-glow {
+  from {
+    opacity: 0;
+  }
+}
+/* Starts small where the target sat under the pointer */
+@keyframes reveal-grow {
+  from {
+    transform: translateY(calc(var(--u) * -150)) scale(0.25);
+  }
+}
+@keyframes reveal-shake {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  20% {
+    transform: translate(calc(var(--u) * -16), calc(var(--u) * 8));
+  }
+  40% {
+    transform: translate(calc(var(--u) * 14), calc(var(--u) * -10));
+  }
+  60% {
+    transform: translate(calc(var(--u) * -10), calc(var(--u) * -6));
+  }
+  80% {
+    transform: translate(calc(var(--u) * 8), calc(var(--u) * 6));
+  }
+}
+/* The one before the target, when the ring looks stopped on it */
+@keyframes reveal-wobble {
+  0%,
+  100% {
+    transform: scale(1.28) rotate(0);
+  }
+  30% {
+    transform: scale(1.28) rotate(-6deg);
+  }
+  70% {
+    transform: scale(1.28) rotate(6deg);
+  }
+}
+.animate-reveal-in {
+  animation: reveal-in 0.35s ease-out;
+}
+.animate-reveal-flash {
+  animation: reveal-flash 0.38s ease-out;
+}
+.animate-reveal-glow {
+  animation: reveal-glow 0.4s 0.1s both;
+}
+.animate-reveal-grow {
+  animation: reveal-grow 0.5s cubic-bezier(0.2, 1.35, 0.4, 1) both;
+}
+.animate-reveal-shake {
+  animation: reveal-shake 0.5s ease-out 0.3s;
+}
+.animate-reveal-wobble {
+  animation: reveal-wobble 0.5s ease-in-out 2;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .animate-reveal-flash,
+  .animate-reveal-glow,
+  .animate-reveal-grow,
+  .animate-reveal-shake,
+  .animate-reveal-wobble,
   .animate-shake,
   .animate-pulse,
   .animate-pop-in,
@@ -295,4 +376,97 @@
     inset 0 0 0 max(1.5px, calc(var(--bu) * 2)) #0f172a;
   pointer-events: none;
   z-index: 2;
+}
+
+/* TV (remote-only): the focused control must read from the sofa. Neutral double ring works on light, dark and team colors */
+.tv :focus-visible {
+  outline: 4px solid #0f172a;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 9px #fff;
+}
+/* A container that only holds the focus as a starting point for the arrows (the game HUD) is not a control: no ring,
+   which would otherwise be the boldest line on screen for the whole game */
+.tv [data-focus-anchor]:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* A game paused under a dialog (game shell `data-paused`): its CSS animations hold too */
+[data-paused] *,
+[data-paused] *::before,
+[data-paused] *::after {
+  animation-play-state: paused !important;
+}
+
+/*
+ * TV layout: the TV app lays the page out 1280 CSS px wide (×1.5 on a 1080p TV, tv/src/app/whopays/tv/Main.java).
+ * Safe area: 5% of the screen on every side holds no text or button (overscan; Android TV's 27 / 48 dp of 540 / 960).
+ * The page root (`data-phase`, App.tsx) pads it, the pinned header and start bar sit inside it, and on the pages that
+ * scroll a band of the page color covers the top and bottom margins so nothing slides into them.
+ */
+html.tv {
+  --tv-safe-y: 5vh;
+  --tv-safe-x: 5vw;
+  /* Small text one step up: the 12px size becomes 14px (21 px on the TV) */
+  --text-xs: 0.875rem;
+  --text-xs--line-height: calc(1.25 / 0.875);
+}
+html.tv [data-phase] {
+  padding: var(--tv-safe-y) var(--tv-safe-x);
+}
+html.tv [data-phase] > header {
+  top: var(--tv-safe-y);
+  margin-inline: calc(-1 * var(--tv-safe-x));
+  padding-inline: var(--tv-safe-x);
+}
+/* Today's record beside the result card (ResultShell) sticks under the header, which sits inside the safe area here */
+html.tv [data-result-aside] {
+  top: calc(var(--tv-safe-y) + 4rem + 20px);
+}
+/* The lobby's start bar and the result screen's action bar (ResultShell) */
+html.tv [data-start-bar],
+html.tv [data-result-bar] {
+  bottom: var(--tv-safe-y);
+}
+html.tv body:has([data-phase='lobby'], [data-phase='result'])::before,
+html.tv body:has([data-phase='lobby'], [data-phase='result'])::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: var(--tv-safe-y);
+  /* The page root's bg-amber-50/40 over the white page */
+  background: color-mix(in oklab, var(--color-amber-50) 40%, #fff);
+  z-index: 39;
+  pointer-events: none;
+}
+html.tv body:has([data-phase='lobby'], [data-phase='result'])::before {
+  top: 0;
+}
+html.tv body:has([data-phase='lobby'], [data-phase='result'])::after {
+  bottom: 0;
+}
+
+/* In a game no app header (the game's own bar has 경기 중단 and the sound): the play area takes its height */
+html.tv [data-phase='game'] > header,
+html.tv [data-phase='board'] > header {
+  display: none;
+}
+html.tv [data-phase='board'] {
+  background: var(--color-slate-50);
+}
+html.tv .board-frame {
+  --frame-top: calc(2 * var(--tv-safe-y));
+  --text-xs: calc(var(--bu) * 14);
+}
+
+/* Fixed small sizes one step up too, except where a wider screen already sets its own */
+html.tv .text-\[11px\]:not([class*='sm:text-']):not([class*='md:text-']):not([class*='lg:text-']) {
+  font-size: 13px;
+}
+html.tv .text-\[10px\]:not([class*='sm:text-']):not([class*='md:text-']):not([class*='lg:text-']) {
+  font-size: 12px;
+}
+html.tv .text-\[9px\]:not([class*='sm:text-']):not([class*='md:text-']) {
+  font-size: 11px;
 }

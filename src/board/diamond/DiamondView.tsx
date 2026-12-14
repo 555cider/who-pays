@@ -1,11 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Hand, Hourglass, Move as MoveIcon, TimerOff, Trophy, X, Zap } from 'lucide-react';
 import { CharacterSprite } from '../../components/character/MemberCharacter';
 import { MEMBER_COLORS, type Mood } from '../../data/roster';
 import type { Participant } from '../../types';
 import { prefersReducedMotion } from '../../utils/motion';
+import { gameNow } from '../../utils/pause';
 import { sound } from '../../utils/sound';
+import { isTv } from '../../utils/tv';
 import { getBoardGame, optionValues } from '../registry';
 import { BoardFrame, playerOf, ResultButton, TeamList, TurnCard, UndoButton, WinCard } from '../shared/BoardFrame';
 import { useHuddle } from '../shared/huddle';
@@ -13,6 +15,7 @@ import { LAST_SECONDS, useTurnClock } from '../shared/turnClock';
 import { HuddleButton, HuddleCard, NoTalkNote, SvgLastMoveMark, TurnTimerRing } from '../shared/TurnParts';
 import { TWO_TAP_BELOW, useTwoTap } from '../shared/useTwoTap';
 import type { BoardResult, BoardViewProps, Team } from '../types';
+import { KEY_DIR, startCell, stepCursor } from './cursor';
 import {
   applyMove,
   canMove,
@@ -46,6 +49,8 @@ const LABEL_MS = 800;
 const TIMEOUT_MS = 1400;
 /** A press on the cell just moved to this soon after is the rest of a double click, not a tap to skip the replay */
 const SAME_TAP_MS = 300;
+/** The same for the confirm key: a second press this soon after a move is the player's own double press, not a skip */
+const SAME_KEY_MS = 600;
 /** Chains this long (or a new longest) get the big banner */
 const BIG_CHAIN = 3;
 
@@ -121,7 +126,7 @@ function buildResult(st: DiamondState, teams: Team[], startedAt: number): BoardR
     timeouts.set(who, (timeouts.get(who) ?? 0) + 1);
   }
   if (timeouts.size) highlights.push(`시간 초과 · ${[...timeouts].map(([who, n]) => `${who} ${n}번`).join(' · ')}`);
-  const minutes = Math.max(1, Math.round((Date.now() - startedAt) / 60000));
+  const minutes = Math.max(1, Math.round((gameNow() - startedAt) / 60000));
   highlights.push(`총 ${st.log.length}번 이동 · ${minutes}분`);
   if (st.end === 'rounds') highlights.unshift(`${ROUND_LIMIT}바퀴 한도로 끝 · 남은 거리로 순위`);
   return { standings, highlights };
@@ -150,7 +155,7 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     [],
   );
   const [game, setGame] = useState(() => newGame(teams.length, options.pieces ?? 6, first));
-  const [startedAt] = useState(() => Date.now());
+  const [startedAt] = useState(gameNow);
   const board = makeBoard(game.pieces);
   const [sel, setSel] = useState<number | null>(null);
   /** The last move can be taken back until the next player picks a piece */
@@ -192,10 +197,25 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
   const occ = useMemo(() => occupancy(game), [game]);
   const moves = useMemo(() => (sel === null ? null : movesFrom(game, sel, occ)), [game, sel, occ]);
   const longest = moves ? longestJump(moves) : null;
-  const shownPath = armed !== null && moves?.get(armed) ? moves.get(armed)! : longest;
+
+  // Keyboard and remote: a cursor cell on the board, shown while the board has focus and keys are in use
+  const [cur, setCur] = useState(0);
+  const [focused, setFocused] = useState(false);
+  /** Keys drive the board (on TV from the start); a pointer press hands it back to taps */
+  const [kbd, setKbd] = useState(isTv);
+  /** The x where a run of up/down presses started, so the cursor keeps to a column */
+  const colX = useRef<number | null>(null);
+  /** Each team's last cursor cell, where its next turn starts */
+  const teamCur = useRef(new Map<number, number>());
+  /** Focus given by the game itself (turn start), which must not count as a key press */
+  const autoFocus = useRef(false);
 
   const turnTeam = teams[game.turn];
   const over = game.end !== null;
+  const cursorOn = focused && kbd && show === null && !over && !paused;
+  const curMove = cursorOn ? moves?.get(cur) : undefined;
+  // The route drawn as arrows: the armed or cursor destination, else the longest jump
+  const shownPath = armed !== null && moves?.get(armed) ? moves.get(armed)! : (curMove ?? longest);
   // Missing or unknown values fall back to the registry default
   const turnMs = optionValues(META, options).turnTime * 1000;
   const timed = turnMs > 0 && !over;
@@ -292,7 +312,8 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     play(pick.from, pick.to, true);
   }
 
-  const tapCell = (cell: number, e: React.MouseEvent) => {
+  /** `e` is absent for the board's own confirm key, which moves at once (no two-tap) */
+  const tapCell = (cell: number, e?: React.MouseEvent) => {
     if (over) return;
     if (show) {
       // The second click of a double click on the cell just moved to must not cut the hops, sound and banner short
@@ -311,6 +332,7 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     }
     if (sel !== null && moves?.has(cell)) {
       const from = sel;
+      if (!e) return play(from, cell);
       let moved = false;
       tt.press(
         String(cell),
@@ -330,6 +352,8 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
   // 작전 타임 starts the next team's turn: the last move can no longer be taken back
   useEffect(() => {
     if (huddle.team !== null) setUndoable(false);
+    // 작전 타임 turns itself off once used and 끝내기 goes with its card: focus left on neither comes back to the board
+    if (!over && !paused && focusFree()) focusBoard();
   }, [huddle.team]);
 
   const undo = () => {
@@ -340,6 +364,8 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     setUndoable(false);
     deselect();
     sound.playWhoosh();
+    // 무르기 hides itself; focus goes back to the board instead of falling to the page
+    focusBoard();
   };
 
   useEffect(() => {
@@ -347,6 +373,27 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [deselect]);
+
+  function focusBoard() {
+    const el = boxRef.current;
+    if (!el || document.activeElement === el) return;
+    autoFocus.current = true;
+    el.focus({ preventScroll: true });
+    autoFocus.current = false;
+  }
+  /**
+   * The board may take focus when nothing else holds it: the page, the board, or a control just turned off (the
+   * browser drops focus from a disabled button only later). A control the players moved to keeps it.
+   */
+  const focusFree = () => {
+    const a = document.activeElement;
+    return !a || a === document.body || (a as HTMLButtonElement).disabled === true || !!boxRef.current?.contains(a);
+  };
+
+  const moveCursor = (c: number) => {
+    setCur(c);
+    teamCur.current.set(game.turn, c);
+  };
 
   const used = new Set(game.seats);
   const target = targetOf(game, game.turn);
@@ -363,6 +410,83 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
     for (const c of game.pos[game.turn]) if (canMove(game, c, occ)) s.add(c);
     return s;
   }, [game, occ, over]);
+
+  // A turn starts with the cursor on the team's piece nearest its last spot, and the board takes focus
+  // (before paint, so the cursor never shows a frame on the last mover's cell)
+  useLayoutEffect(() => {
+    if (over || replaying) return;
+    const c = startCell(view.pts, movable.size ? [...movable] : game.pos[game.turn], teamCur.current.get(game.turn));
+    if (c !== null) setCur(c);
+    colX.current = null;
+    if (!paused && focusFree()) focusBoard();
+    // Once per turn, like the clock
+  }, [game, replaying]);
+  // A dialog over the board (나가기 확인) may leave focus on the page when it closes
+  useEffect(() => {
+    if (!paused && !over && focusFree()) focusBoard();
+  }, [paused]);
+  // The cursor stays on screen when the board is taller than the window (TV 960×540 stacks it under the turn card):
+  // the page scrolls just enough to show the cursor cell with a cell's margin around it, below the sticky app header
+  useEffect(() => {
+    if (!cursorOn) return;
+    const { q, r } = board.cells[cur];
+    const cell = boxRef.current?.querySelector(`polygon[data-cell="${q},${r}"]`)?.getBoundingClientRect();
+    if (!cell) return;
+    const head = Math.max(0, document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
+    const top = cell.top - cell.height - head;
+    const bottom = cell.bottom + cell.height;
+    if (top < 0) window.scrollBy({ top, behavior: 'instant' });
+    else if (bottom > window.innerHeight) window.scrollBy({ top: bottom - window.innerHeight, behavior: 'instant' });
+  }, [cur, cursorOn]);
+  // At the end (once the last move has landed) 결과 보기 takes focus
+  const resultRef = useRef<HTMLDivElement>(null);
+  const landed = !show || show.landed;
+  useEffect(() => {
+    if (!over || !landed || paused || !focusFree()) return;
+    const btn = resultRef.current?.querySelector('button');
+    // No jump of the page under a finger or mouse (the board and the win card stay put); keys need it on screen
+    btn?.focus({ preventScroll: true });
+    if (kbd) btn?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [over, landed]);
+
+  const onBoardKey = (e: React.KeyboardEvent) => {
+    if (paused || over) return;
+    const dir = KEY_DIR[e.key];
+    const ok = e.key === 'Enter' || e.key === ' ';
+    // With a modifier the key belongs to the browser (Alt+Left goes back)
+    if ((!dir && !ok) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (show) {
+      // Like a tap, a key skips the move being played out; the next team's cursor appears. A second confirm right
+      // after the move is part of the press that made it and must not cut its hops, sound and banner short
+      e.preventDefault();
+      const lp = lastPlay.current;
+      if (ok && lp && performance.now() - lp.at < SAME_KEY_MS) return;
+      if (!e.repeat) setShow(null);
+      return;
+    }
+    if (!kbd) {
+      // The first key only brings the cursor back
+      e.preventDefault();
+      setKbd(true);
+      return;
+    }
+    if (dir) {
+      const vertical = dir === 'up' || dir === 'down';
+      const next = stepCursor(view.pts, cur, dir, vertical ? (colX.current ?? view.pts[cur][0]) : undefined);
+      // Off the board's edge: let spatial navigation take focus to the controls beside it
+      if (next < 0) return;
+      e.preventDefault();
+      if (vertical) colX.current ??= view.pts[cur][0];
+      else colX.current = null;
+      moveCursor(next);
+      return;
+    }
+    e.preventDefault();
+    // Holding the key must not pick a piece and move it in one go
+    if (e.repeat) return;
+    teamCur.current.set(game.turn, cur);
+    tapCell(cur);
+  };
 
   const pct = (c: number) => {
     const [x, y] = view.pts[c];
@@ -416,15 +540,26 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
       cancel: false,
     };
   else if (sel !== null && !moves?.size)
-    hint = { icon: <Hand className={ic} />, text: '이 말은 갈 칸이 없음 · 다른 말을 누름', cancel: true };
+    hint = {
+      icon: <Hand className={ic} />,
+      text: `이 말은 갈 칸이 없음 · 다른 말${kbd ? '에서 확인' : '을 누름'}`,
+      cancel: true,
+    };
   else if (armed !== null) hint = { icon: <MoveIcon className={ic} />, text: '한 번 더 누르면 이동', cancel: true };
   else if (sel !== null)
     hint = {
       icon: <MoveIcon className={ic} />,
-      text: `갈 칸을 ${twoTapHint ? '두 번 ' : ''}누르면 이동 · 숫자는 연속 점프 횟수`,
+      text: kbd
+        ? '갈 칸에서 확인 · 고른 말에서 확인은 취소'
+        : `갈 칸을 ${twoTapHint ? '두 번 ' : ''}누르면 이동 · 숫자는 연속 점프 횟수`,
       cancel: true,
     };
-  else hint = { icon: <Hand className={ic} />, text: '움직일 말을 누름', cancel: false };
+  else
+    hint = {
+      icon: <Hand className={ic} />,
+      text: kbd ? '방향키로 말에 가서 확인' : '움직일 말을 누름',
+      cancel: false,
+    };
 
   const moodOf = (team: number): Mood => {
     if (game.end === 'rounds') return team === leader ? 'happy' : 'normal';
@@ -759,7 +894,28 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
           );
         })()}
 
-      {/* Hit areas: a whole hex per cell */}
+      {/* Keyboard cursor: a neutral double hex ring, apart from the round selection and destination marks */}
+      {cursorOn && (
+        <g pointerEvents="none">
+          <polygon
+            points={hexPoints(view.pts[cur][0], view.pts[cur][1], 1.04)}
+            fill="none"
+            stroke="#fff"
+            strokeWidth={0.4}
+            strokeLinejoin="round"
+          />
+          <polygon
+            points={hexPoints(view.pts[cur][0], view.pts[cur][1], 1.04)}
+            fill="none"
+            stroke="#0f172a"
+            strokeWidth={0.2}
+            strokeLinejoin="round"
+          />
+        </g>
+      )}
+
+      {/* Hit areas: a whole hex per cell (clicks are handled on the board box). No pointer cursor on TV: its spatial
+          navigation treats `cursor: pointer` as a focus stop and would walk into the hexes past the board's edge */}
       {board.cells.map((cell, c) => {
         const [x, y] = view.pts[c];
         const dest = moves?.get(c);
@@ -772,8 +928,7 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
             data-cell={`${cell.q},${cell.r}`}
             data-team={occ[c] >= 0 ? occ[c] : undefined}
             data-hops={dest ? dest.hops : undefined}
-            className={actionable ? 'cursor-pointer' : undefined}
-            onClick={(e) => tapCell(c, e)}
+            className={actionable && !isTv ? 'cursor-pointer' : undefined}
           />
         );
       })}
@@ -893,7 +1048,35 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
       finished={over}
       board={
         <div className="board-surface w-full bg-white border border-slate-200 rounded-2xl p-1 lg:p-2">
-          <div ref={boxRef} className="relative w-full" style={{ aspectRatio: `${view.w} / ${view.h}` }}>
+          <div
+            ref={boxRef}
+            className="relative w-full"
+            // The cursor shows where focus is; the page's focus ring around the whole board would only add noise
+            style={{ aspectRatio: `${view.w} / ${view.h}`, outline: 'none', boxShadow: 'none' }}
+            tabIndex={0}
+            aria-label="다이아몬드 게임 판 · 방향키로 칸 이동, 확인으로 말 고르기와 이동"
+            data-cursor={cursorOn ? `${board.cells[cur].q},${board.cells[cur].r}` : undefined}
+            data-sel={sel !== null ? `${board.cells[sel].q},${board.cells[sel].r}` : undefined}
+            onKeyDown={onBoardKey}
+            onFocus={(e) => {
+              setFocused(true);
+              // Reached by keys (Tab, spatial navigation): show the cursor right away
+              if (!autoFocus.current && e.currentTarget.matches(':focus-visible')) setKbd(true);
+            }}
+            onBlur={() => setFocused(false)}
+            onPointerDown={() => setKbd(false)}
+            // One click handler for every cell: a handler on each hex would make each one a stop for the TV's
+            // spatial navigation
+            onClick={(e) => {
+              const hit = (e.target as Element).closest?.('polygon[data-cell]');
+              const c = hit ? board.id.get(hit.getAttribute('data-cell')!) : undefined;
+              if (c === undefined) return;
+              // Keys pick up from the last tapped cell
+              if (!over && !show) moveCursor(c);
+              colX.current = null;
+              tapCell(c, e);
+            }}
+          >
             {svg}
             {chip}
             {armedChip}
@@ -961,18 +1144,34 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
         <>
           {over ? (
             // Same height as the hint row, so the team list does not move
-            <div className="h-16 flex items-center">
+            <div ref={resultRef} className="h-16 flex items-center">
               <ResultButton onClick={() => onFinish(buildResult(game, teams, startedAt))} />
             </div>
           ) : (
             <div className="h-16 flex items-center justify-between gap-2 px-4 bg-white border border-slate-200 rounded-2xl">
               <div className="flex items-center gap-2.5 text-base font-semibold text-slate-700 min-w-0">
                 {hint.icon}
-                <span className="leading-snug break-keep">{hint.text}</span>
+                <span className="leading-snug break-keep">
+                  {/* A long hint never starts a line with its separator: the dot stays with the word before it */}
+                  {hint.text.split(' · ').map((part, i, all) => {
+                    if (i === all.length - 1) return <React.Fragment key={i}>{part}</React.Fragment>;
+                    const k = part.lastIndexOf(' ') + 1;
+                    return (
+                      <React.Fragment key={i}>
+                        {part.slice(0, k)}
+                        <span className="whitespace-nowrap">{part.slice(k)} ·</span>{' '}
+                      </React.Fragment>
+                    );
+                  })}
+                </span>
               </div>
               <button
                 type="button"
-                onClick={deselect}
+                onClick={() => {
+                  deselect();
+                  // The button hides once nothing is picked; focus goes back to the board
+                  focusBoard();
+                }}
                 title="말 선택 취소 (Esc)"
                 className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 active:translate-y-px text-xs font-bold text-slate-700 cursor-pointer ${
                   hint.cancel ? '' : 'invisible'

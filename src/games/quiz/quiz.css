@@ -1,0 +1,1106 @@
+/*
+ * Quiz show on the night market (QuizPlay, QuizSetup): a marquee sign with bulbs holds the question, the MC's desk hangs
+ * under it, and the players stand on a wooden deck below with their score boards. Sizes follow the stage's `--su`
+ * (stage.css); only transform and opacity animate.
+ */
+.quiz {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+}
+/* The sign's posts, down to the back of the deck */
+.quiz::before,
+.quiz::after {
+  content: '';
+  position: absolute;
+  top: 30%;
+  bottom: 40px;
+  width: 14px;
+  background: linear-gradient(90deg, #2a1730, #7a5030 45%, #2a1730);
+}
+.quiz::before {
+  left: 7%;
+}
+.quiz::after {
+  right: 7%;
+}
+
+/* ---- Sign ---- */
+.quiz-sign {
+  --frame: 12px;
+  --frame-a: #7c2d4e;
+  --frame-b: #3b1230;
+  --edge: #f7b84b;
+  --bulb: #fff1c4;
+  position: relative;
+  z-index: 2;
+  flex: none;
+  padding: var(--frame);
+  border-radius: 20px;
+  border: 2px solid var(--edge);
+  background: linear-gradient(var(--frame-a), var(--frame-b));
+}
+.quiz-sign[data-tone='final'] {
+  --frame-a: #e11d48;
+  --frame-b: #7f1032;
+  --edge: #fde68a;
+  --bulb: #fff;
+}
+.quiz-sign[data-tone='tiebreak'] {
+  --frame-a: #b45309;
+  --frame-b: #5f2a06;
+  --edge: #fde68a;
+}
+/* Two strings of bulbs on the frame, lit in turn */
+.quiz-bulbs {
+  --pitch: calc(var(--frame) * 2.6);
+  --at: 25%;
+  --lamp:
+    var(--bulb) 0 calc(var(--frame) * 0.24), rgba(255, 210, 122, 0.45) calc(var(--frame) * 0.28),
+    transparent calc(var(--frame) * 0.62);
+  --dot: radial-gradient(circle at var(--at) 50%, var(--lamp));
+  --dot-v: radial-gradient(circle at 50% var(--at), var(--lamp));
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    var(--dot) 0 0 / var(--pitch) var(--frame) round no-repeat,
+    var(--dot) 0 100% / var(--pitch) var(--frame) round no-repeat,
+    var(--dot-v) 0 0 / var(--frame) var(--pitch) no-repeat round,
+    var(--dot-v) 100% 0 / var(--frame) var(--pitch) no-repeat round;
+  animation: quiz-chase 1.4s infinite ease-in-out;
+}
+.quiz-bulbs[data-set='b'] {
+  --at: 75%;
+  animation-delay: -0.7s;
+}
+.quiz-sign:is([data-tone='final'], [data-tone='tiebreak']) .quiz-bulbs {
+  animation-duration: 0.7s;
+}
+.quiz-sign:is([data-tone='final'], [data-tone='tiebreak']) .quiz-bulbs[data-set='b'] {
+  animation-delay: -0.35s;
+}
+@keyframes quiz-chase {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+.quiz-screen {
+  position: relative;
+  height: 100%;
+  border-radius: 12px;
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(96, 84, 214, 0.55), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.035) 0 1px, transparent 1px 4px), #0e0a26;
+}
+/* The question's kind, a plate hung over the top of the frame */
+.quiz-plate {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  top: -14px;
+  transform: translateX(-50%);
+  padding: 0.1em 1em;
+  border-radius: 0.6em;
+  background: #fbbf24;
+  border: 2px solid #fff3cf;
+  color: #2a1a04;
+  font-size: 15px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+/* What a correct answer gets now: a star sticker on the corner of the sign */
+.quiz-burst {
+  position: absolute;
+  z-index: 3;
+  right: -20px;
+  top: -26px;
+  width: 62px;
+  height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 900;
+  white-space: nowrap;
+  color: #fff;
+}
+.quiz-burst > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.quiz-burst > span {
+  position: relative;
+}
+
+/* ---- What the screen shows ---- */
+.quiz-play-screen {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: min(80vw, 40dvh);
+  padding: 16px 10px 8px;
+  gap: 8px;
+}
+.quiz-prompt {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.quiz-foot {
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.quiz-number {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+  font-weight: 900;
+  color: #fff3cf;
+  white-space: nowrap;
+}
+
+/* 초성 tiles: light boxes; a syllable that has come out turns amber */
+.quiz-tiles {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  gap: 6px;
+}
+.quiz-tiles-area {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.quiz-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18%;
+  background: linear-gradient(#fffdf4, #ffe9b8);
+  box-shadow: inset 0 -0.08em 0 #d9a24a;
+  color: #21123a;
+  font-weight: 900;
+  line-height: 1;
+}
+.quiz-tile[data-open] {
+  background: linear-gradient(#ffc93c, #ff9d1c);
+  box-shadow: inset 0 -0.08em 0 #b4530a;
+}
+.quiz-hint {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #fde68a;
+  word-break: keep-all;
+  text-align: center;
+}
+.quiz-hint > svg {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+}
+
+/* The photo in a paper frame */
+.quiz-photo {
+  position: absolute;
+  inset: 10px 6px 6px;
+}
+.quiz-photo-frame {
+  position: absolute;
+  border-radius: 2px;
+  box-shadow: 0 0 0 5px #fff6df;
+  pointer-events: none;
+}
+
+/* Time left: the bar drains from the right, its edge in the step whose points count now */
+.quiz-time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.quiz-time-bar {
+  position: relative;
+  flex: 1;
+  height: 34px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+.quiz-time-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  background: linear-gradient(#ffd76a, #f59e0b);
+}
+.quiz-time[data-urgent] .quiz-time-fill {
+  background: linear-gradient(#fb7185, #e11d48);
+}
+.quiz-time-steps {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+/* Points at the left of their step: the fill's edge comes from the right and reaches them last */
+.quiz-time-steps > span {
+  display: flex;
+  align-items: center;
+  padding-left: 0.6em;
+  border-right: 2px solid #0e0a26;
+  font-size: 14px;
+  font-weight: 800;
+  color: #2a1a04;
+}
+.quiz-time-steps > span:last-child {
+  border-right: 0;
+}
+.quiz-time-steps > span[data-at='now'] {
+  font-weight: 900;
+  font-size: 18px;
+}
+.quiz-time-steps > span[data-at='past'] {
+  color: rgba(255, 255, 255, 0.5);
+}
+.quiz-time-secs {
+  flex: none;
+  min-width: 2.3em;
+  padding: 0 0.3em;
+  border-radius: 10px;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 22px;
+  line-height: 34px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.quiz-time[data-urgent] .quiz-time-secs {
+  background: #e11d48;
+}
+
+/* The answer is out: who got it, or who shouted first */
+.quiz-banner {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 10px;
+  font-weight: 900;
+  font-size: 17px;
+  line-height: 1.25;
+  word-break: keep-all;
+}
+.quiz-stamp {
+  display: inline-block;
+  padding: 0.08em 0.5em;
+  border-radius: 0.35em;
+  background: #fbbf24;
+  color: #2a1a04;
+  font-size: 1.2em;
+  rotate: -3deg;
+}
+.quiz-banner[data-tone='correct'] .quiz-stamp {
+  background: #10b981;
+  color: #fff;
+}
+.quiz-banner[data-tone='none'] .quiz-stamp {
+  background: #574b78;
+  color: #fff;
+}
+.quiz-answer {
+  color: #fde68a;
+  font-size: 1.3em;
+}
+.quiz-banner-gain {
+  color: #6ee7b7;
+  white-space: nowrap;
+}
+.quiz-rest {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 3px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.14);
+}
+.quiz-rest > div {
+  height: 100%;
+  background: #fbbf24;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+
+/* ---- MC desk ---- */
+.quiz-desk {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-inline: 10px;
+  padding: 8px;
+  border-radius: 0 0 16px 16px;
+  background: linear-gradient(#4a2b1c, #2c1710);
+  border: 2px solid #8a5a34;
+  border-top: 0;
+}
+.quiz-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35em;
+  min-height: 44px;
+  padding-inline: 1.1em;
+  border-radius: 12px;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 900;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.quiz-btn > svg {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+}
+.quiz-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.quiz-btn[data-main] {
+  background: #fbbf24;
+  border-color: #fde68a;
+  color: #2a1a04;
+}
+.quiz-btn[data-main]:hover {
+  background: #fcd34d;
+}
+.quiz-btn:is([aria-disabled='true'], :disabled) {
+  opacity: 0.45;
+  cursor: default;
+}
+.quiz-btn[data-small] {
+  min-height: 36px;
+  padding-inline: 0.8em;
+  border-width: 1px;
+  font-size: 14px;
+  font-weight: 800;
+}
+.quiz-btn[data-start] {
+  min-height: 56px;
+  padding-inline: 2.2em;
+  border-radius: 16px;
+  font-size: 18px;
+}
+
+/* ---- Players on the deck ---- */
+/* Over the desk, so a cheering player is not cut by it; only the buttons take the pointer */
+.quiz-players {
+  position: relative;
+  z-index: 4;
+  pointer-events: none;
+  flex: 1 0 auto;
+  align-content: start;
+  display: grid;
+  grid-template-columns: repeat(var(--cols-s), minmax(0, 1fr));
+  align-items: end;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 10px;
+  --sprite: 68px;
+}
+.quiz-players[data-tight] {
+  --sprite: 50px;
+}
+.quiz-players[data-tight] .quiz-tag {
+  padding-inline: 1px;
+}
+.quiz-players[data-tight] .quiz-tag-name {
+  letter-spacing: -0.06em;
+}
+/* Exactly the shell's padding out: anything further would let a focus scroll the stage */
+.quiz-deck {
+  position: absolute;
+  z-index: -1;
+  inset-inline: calc(var(--spacing) * -2);
+  top: 46px;
+  bottom: calc(var(--spacing) * -2);
+  background:
+    linear-gradient(rgba(255, 226, 160, 0.3), transparent 90px),
+    repeating-linear-gradient(90deg, transparent 0 58px, rgba(0, 0, 0, 0.2) 58px 60px),
+    linear-gradient(#8a4e2c, #3d1d13 260px);
+  border-top: 4px solid #c98a4f;
+}
+.quiz-player {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  transform-origin: var(--ox-s) 100%;
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3),
+    opacity 0.35s;
+}
+.quiz-player-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  border-radius: 14px;
+  outline-offset: 2px;
+  cursor: default;
+}
+.quiz-player-btn:not(:disabled) {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.quiz-player-btn:not(:disabled):hover {
+  background: rgba(52, 211, 153, 0.25);
+}
+.quiz-player-btn:not(:disabled):focus-visible {
+  background: rgba(16, 185, 129, 0.6);
+  outline: 4px solid #fff;
+}
+/* Hats and steam rise over the MC's desk: they must not take its clicks */
+.quiz-sprite {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+  width: min(100%, var(--sprite));
+  aspect-ratio: 1;
+}
+.quiz-sprite > * {
+  width: 100%;
+  height: 100%;
+}
+.quiz-tag {
+  position: relative;
+  z-index: 2;
+  width: calc(100% - 4px);
+  margin-top: -8px;
+  padding: 3px 4px 2px;
+  border-radius: 10px;
+  text-align: center;
+  background: #170f30;
+  border: 2px solid var(--team);
+  font-weight: 900;
+  line-height: 1.2;
+}
+.quiz-tag-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.quiz-tag-score {
+  display: block;
+  font-size: 12px;
+  color: #fcd34d;
+}
+.quiz-tag-score > b {
+  display: inline-block;
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.quiz-badge {
+  position: absolute;
+  z-index: 3;
+  right: -3px;
+  top: -13px;
+  display: flex;
+  align-items: center;
+  gap: 0.2em;
+  padding: 0 0.5em;
+  border-radius: 99px;
+  background: #4a3f6b;
+  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 900;
+  color: #fff;
+  white-space: nowrap;
+}
+.quiz-badge > svg {
+  width: 1.05em;
+  height: 1.05em;
+}
+.quiz-badge[data-tone='lead'] {
+  background: #fbbf24;
+  color: #2a1a04;
+}
+.quiz-badge[data-tone='pay'] {
+  background: #e11d48;
+}
+.quiz-badge[data-tone='pick'] {
+  background: #059669;
+}
+.quiz-key {
+  position: absolute;
+  z-index: 3;
+  left: -3px;
+  top: -13px;
+  display: none;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  border-radius: 0.35em;
+  background: #f4f0ff;
+  color: #2a1f4a;
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 800;
+  text-align: center;
+}
+.quiz-float {
+  position: absolute;
+  z-index: 6;
+  inset-inline: 0;
+  top: -4%;
+  text-align: center;
+  font-size: 26px;
+  font-weight: 900;
+  color: #6ee7b7;
+  -webkit-text-stroke: 5px #0b3b2b;
+  paint-order: stroke fill;
+  opacity: 0;
+  pointer-events: none;
+}
+.quiz-wrong {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+  width: calc(100% - 4px);
+  min-height: 30px;
+  margin-top: 4px;
+  border-radius: 10px;
+  background: #7d1733;
+  border: 1px solid #fb7185;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.quiz-wrong:hover {
+  background: #a81c43;
+}
+.quiz-wrong[data-undo] {
+  background: #4a3f6b;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+.quiz-wrong:disabled {
+  visibility: hidden;
+}
+.quiz-wrong > svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+.quiz-player[data-danger] .quiz-tag {
+  background: #a3113a;
+  border-color: #fda4af;
+}
+.quiz-player[data-danger] .quiz-tag-score {
+  color: #fff;
+}
+.quiz-player[data-locked] .quiz-sprite {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+.quiz-player[data-locked] .quiz-tag-name {
+  color: #a99fc4;
+}
+/* Who got it, and at the end who pays, steps forward into the light */
+.quiz-player:is([data-cheer], [data-payer]) {
+  z-index: 5;
+  transform: scale(1.18);
+}
+.quiz-player[data-cheer] .quiz-tag {
+  background: #047857;
+  border-color: #6ee7b7;
+}
+.quiz-player[data-cheer] .quiz-tag-score {
+  color: #fff;
+}
+.quiz-player:is([data-cheer], [data-payer])::before {
+  content: '';
+  position: absolute;
+  inset: -12% -22% -4%;
+  background: radial-gradient(ellipse at 50% 55%, rgba(255, 232, 150, 0.75), transparent 68%);
+}
+.quiz-player[data-cheer] .quiz-sprite {
+  animation: quiz-cheer 0.55s 4 cubic-bezier(0.3, 0, 0.4, 1);
+}
+@keyframes quiz-cheer {
+  0%,
+  100% {
+    transform: translateY(0) scale(1.05, 0.95);
+  }
+  45% {
+    transform: translateY(-16%) scale(0.97, 1.05);
+  }
+}
+/* Only the snack shrinks: the board's letters stay readable */
+.quiz-player:is([data-back], [data-out]) .quiz-sprite {
+  transform: scale(0.88);
+  transform-origin: 50% 100%;
+}
+.quiz-player[data-out] {
+  opacity: 0.5;
+}
+.quiz-player[data-up] {
+  transform: scale(1.08);
+}
+
+/* ---- Setup ---- */
+.quiz-setup-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.quiz-setup-stage > .quiz-deck {
+  z-index: 0;
+  top: auto;
+  height: calc(20vh + 120px);
+}
+.quiz-setup {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 6px;
+}
+.quiz-setup-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+}
+.quiz-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  min-height: 40px;
+  padding-inline: 0.65em;
+  border-radius: 99px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  background: #1d1740;
+  color: #cfc7e6;
+  font-size: 14px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.quiz-pill:hover {
+  border-color: #fcd34d;
+}
+.quiz-pill[aria-pressed='true'] {
+  background: #fbbf24;
+  border-color: #fde68a;
+  color: #2a1a04;
+}
+.quiz-pill > svg {
+  width: 1em;
+  height: 1em;
+}
+.quiz-pill > small {
+  font-size: 0.85em;
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+.quiz-setup-title {
+  font-size: 18px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.quiz-rules {
+  display: grid;
+  gap: 6px 18px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(12, 8, 28, 0.82);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.35;
+  word-break: keep-all;
+}
+.quiz-rules > li {
+  display: flex;
+  gap: 0.45em;
+}
+.quiz-rules svg {
+  flex: none;
+  width: 1.3em;
+  height: 1.3em;
+  color: #fcd34d;
+}
+.quiz-crowd {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .quiz-deck {
+    inset-inline: calc(var(--spacing) * -4);
+  }
+}
+html.tv .quiz-deck {
+  inset-inline: calc(-1 * var(--tv-safe-x));
+  bottom: calc(-1 * var(--tv-safe-y));
+}
+
+@media (min-width: 768px) {
+  .quiz-key {
+    display: block;
+  }
+}
+
+@media (min-width: 1024px) {
+  .quiz {
+    padding-top: calc(var(--su) * 14);
+  }
+  .quiz::before,
+  .quiz::after {
+    width: calc(var(--su) * 22);
+    bottom: calc(var(--su) * 80);
+  }
+  .quiz-sign {
+    --frame: calc(var(--su) * 16);
+    border-width: calc(var(--su) * 3);
+    border-radius: calc(var(--su) * 26);
+  }
+  .quiz .quiz-sign {
+    flex: 1 1 0;
+    min-height: calc(var(--su) * 230);
+  }
+  /* A face needs its size: with many players the page scrolls instead */
+  .quiz .quiz-sign:has([data-layout='photo']) {
+    min-height: calc(var(--su) * 300);
+  }
+  .quiz-screen {
+    border-radius: calc(var(--su) * 14);
+  }
+  .quiz-plate {
+    top: calc(var(--su) * -20);
+    font-size: calc(var(--su) * 25);
+  }
+  .quiz-burst {
+    top: calc(var(--su) * -36);
+    right: calc(var(--su) * -30);
+    width: calc(var(--su) * 120);
+    height: calc(var(--su) * 120);
+    font-size: calc(var(--su) * 36);
+  }
+  .quiz-screen .stage-card {
+    font-size: calc(var(--su) * 30);
+  }
+  .quiz-play-screen {
+    height: 100%;
+    padding: calc(var(--su) * 20) calc(var(--su) * 18) calc(var(--su) * 12);
+    gap: calc(var(--su) * 10);
+  }
+  .quiz-play-screen[data-layout='tiles'] .quiz-prompt {
+    margin-inline: calc(var(--su) * 70);
+  }
+  /* A photo takes the sign's whole height; the clock and the answer stand beside it */
+  .quiz-play-screen[data-layout='photo'] {
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: calc(var(--su) * 8);
+    gap: calc(var(--su) * 20);
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-foot {
+    padding-right: calc(var(--su) * 26);
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-time {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-time-bar {
+    flex: none;
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-time-secs {
+    order: -1;
+    align-self: center;
+    background: none;
+    font-size: calc(var(--su) * 96);
+    line-height: 1.2;
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-time[data-urgent] .quiz-time-secs {
+    color: #fda4af;
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-banner {
+    flex-direction: column;
+    gap: calc(var(--su) * 10);
+    text-align: center;
+  }
+  .quiz-play-screen[data-layout='photo'] .quiz-answer {
+    order: -1;
+    font-size: calc(var(--su) * 56);
+    line-height: 1.15;
+  }
+  .quiz-photo {
+    inset: calc(var(--su) * 10);
+  }
+  .quiz-photo-frame {
+    box-shadow: 0 0 0 calc(var(--su) * 8) #fff6df;
+  }
+  .quiz-foot {
+    min-height: calc(var(--su) * 54);
+  }
+  .quiz-number {
+    font-size: calc(var(--su) * 110);
+  }
+  .quiz-tiles {
+    gap: calc(var(--su) * 10);
+  }
+  .quiz-hint {
+    font-size: calc(var(--su) * 27);
+  }
+  .quiz-time {
+    gap: calc(var(--su) * 12);
+  }
+  .quiz-time-bar {
+    height: calc(var(--su) * 46);
+    border-radius: calc(var(--su) * 14);
+  }
+  .quiz-time-steps > span {
+    font-size: calc(var(--su) * 22);
+    border-right-width: calc(var(--su) * 4);
+  }
+  .quiz-time-steps > span[data-at='now'] {
+    font-size: calc(var(--su) * 28);
+  }
+  .quiz-time-secs {
+    font-size: calc(var(--su) * 36);
+    line-height: calc(var(--su) * 46);
+    border-radius: calc(var(--su) * 14);
+  }
+  .quiz-banner {
+    flex-wrap: nowrap;
+    gap: calc(var(--su) * 18);
+    font-size: calc(var(--su) * 33);
+  }
+  .quiz-rest {
+    bottom: calc(var(--su) * -8);
+    height: calc(var(--su) * 5);
+  }
+  .quiz-desk {
+    flex-wrap: nowrap;
+    gap: calc(var(--su) * 12);
+    margin-inline: calc(var(--su) * 44);
+    padding: calc(var(--su) * 7) calc(var(--su) * 12);
+    border-width: calc(var(--su) * 2);
+    border-top: 0;
+    border-radius: 0 0 calc(var(--su) * 20) calc(var(--su) * 20);
+  }
+  .quiz-btn {
+    min-height: calc(var(--su) * 44);
+    border-radius: calc(var(--su) * 12);
+    font-size: calc(var(--su) * 21);
+  }
+  .quiz-btn[data-wide] {
+    min-width: calc(var(--su) * 224);
+  }
+  .quiz-btn[data-small] {
+    min-height: calc(var(--su) * 36);
+    font-size: calc(var(--su) * 16);
+  }
+  .quiz-btn[data-start] {
+    min-height: calc(var(--su) * 54);
+    border-radius: calc(var(--su) * 18);
+    font-size: calc(var(--su) * 27);
+  }
+
+  .quiz-players,
+  .quiz-players[data-tight] {
+    flex: none;
+    --sprite: calc(var(--su) * 142);
+    grid-template-columns: repeat(var(--cols), minmax(0, calc(var(--su) * 210)));
+    gap: calc(var(--su) * 6);
+    margin-top: calc(var(--su) * 4);
+  }
+  .quiz-deck {
+    top: calc(var(--su) * 88);
+    border-top-width: calc(var(--su) * 6);
+  }
+  .quiz-player {
+    transform-origin: var(--ox) 100%;
+  }
+  .quiz-player-btn {
+    border-radius: calc(var(--su) * 18);
+  }
+  /* A few players stand apart, so the one who steps forward covers nobody */
+  .quiz-players[data-few] {
+    gap: calc(var(--su) * 36);
+  }
+  .quiz-tag {
+    width: calc(100% - var(--su) * 6);
+    margin-top: calc(var(--su) * -16);
+    padding: calc(var(--su) * 5) calc(var(--su) * 4) calc(var(--su) * 3);
+    border-width: calc(var(--su) * 3);
+    border-radius: calc(var(--su) * 14);
+  }
+  .quiz-tag-name {
+    font-size: calc(var(--su) * 19);
+  }
+  .quiz-tag-score {
+    font-size: calc(var(--su) * 17);
+  }
+  .quiz-tag-score > b {
+    font-size: calc(var(--su) * 32);
+  }
+  .quiz-badge {
+    top: calc(var(--su) * -17);
+    right: calc(var(--su) * -4);
+    font-size: calc(var(--su) * 17);
+  }
+  .quiz-key {
+    top: calc(var(--su) * -17);
+    left: calc(var(--su) * -4);
+    font-size: calc(var(--su) * 16);
+  }
+  .quiz-float {
+    font-size: calc(var(--su) * 46);
+  }
+  .quiz-wrong {
+    min-height: calc(var(--su) * 30);
+    font-size: calc(var(--su) * 16);
+  }
+  /* Nine to twelve in a row: a long name takes two lines */
+  .quiz-players[data-tight] .quiz-tag-name {
+    font-size: calc(var(--su) * 16);
+    letter-spacing: normal;
+  }
+  .quiz-players[data-tight][data-long] .quiz-tag-name {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 2.4em;
+    white-space: normal;
+    word-break: break-all;
+  }
+  .quiz-players[data-tight] .quiz-tag-score > b {
+    font-size: calc(var(--su) * 28);
+  }
+  .quiz-players[data-tight] .quiz-badge {
+    padding-inline: 0.35em;
+    font-size: calc(var(--su) * 16);
+  }
+  /* Past twelve: two rows or more of smaller snacks */
+  .quiz-players[data-crowd] {
+    --sprite: calc(var(--su) * 58);
+  }
+  .quiz-players[data-crowd] .quiz-deck {
+    top: calc(var(--su) * 36);
+  }
+  .quiz-players[data-crowd] .quiz-tag {
+    margin-top: calc(var(--su) * -8);
+  }
+  .quiz-players[data-crowd] .quiz-tag-score > b {
+    font-size: calc(var(--su) * 22);
+    line-height: 1;
+  }
+
+  .quiz-setup {
+    gap: calc(var(--su) * 11);
+    padding-top: calc(var(--su) * 8);
+  }
+  .quiz-setup-screen {
+    gap: calc(var(--su) * 12);
+    padding: calc(var(--su) * 10) calc(var(--su) * 20);
+  }
+  .quiz-setup-floor {
+    flex: 1 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    align-items: end;
+    gap: calc(var(--su) * 24);
+  }
+  .quiz-pill {
+    min-height: calc(var(--su) * 42);
+    padding-inline: calc(var(--su) * 14);
+    font-size: calc(var(--su) * 20);
+  }
+  .quiz-setup-title {
+    font-size: calc(var(--su) * 27);
+  }
+  .quiz-rules {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    padding: calc(var(--su) * 8) calc(var(--su) * 14);
+    border-radius: calc(var(--su) * 14);
+    font-size: calc(var(--su) * 18);
+  }
+  .quiz-crowd {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), minmax(0, calc(var(--su) * 150)));
+    justify-content: center;
+    justify-items: center;
+  }
+  .quiz-crowd > li {
+    width: 138%;
+    aspect-ratio: 1;
+  }
+  .quiz-crowd[data-rows] > li:nth-child(n + 7) {
+    margin-top: -52%;
+  }
+}
+
+/* A resting bob, out of step */
+.quiz-bob {
+  animation: quiz-bob 2.6s infinite ease-in-out;
+}
+@keyframes quiz-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiz-bulbs,
+  .quiz-bob,
+  .quiz-player[data-cheer] .quiz-sprite {
+    animation: none;
+  }
+  .quiz-player {
+    transition: none;
+  }
+}

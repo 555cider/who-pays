@@ -1,19 +1,20 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { prefersReducedMotion } from '../../utils/motion';
-import { useLatest } from '../shared/hooks';
+import { useGameLoop, useLatest } from '../shared/hooks';
 
 export type PixelRevealMode = 'zoom-pixel' | 'pixel';
 
 interface PixelRevealProps {
   blob: Blob;
-  /** 0 = hardest (zoomed in + coarse mosaic), 1 = full image, clear. Can change every animation frame. */
-  level: number;
+  /** 0 = hardest (zoomed in + coarse mosaic), 1 = full image, clear. Read every animation frame until `revealed`. */
+  level: () => number;
   /** Point to zoom into at level 0, normalized 0..1 over the image (default center) */
   focus?: { x: number; y: number };
   /** 'zoom-pixel' (default): 확대 사진 + mosaic. 'pixel': mosaic only. */
   mode?: PixelRevealMode;
   /** Flip to true to play a quick transition to fully clear plus a flash (instant under reduced motion) */
   revealed?: boolean;
+  /** Must position the box: the canvas and the frame fill it */
   className?: string;
   alt?: string;
 }
@@ -84,6 +85,7 @@ export const PixelReveal: React.FC<PixelRevealProps> = ({
 }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const flashRef = useRef<HTMLDivElement>(null);
   const smallRef = useRef<HTMLCanvasElement | null>(null);
   const imgRef = useRef<ImageBitmap | HTMLImageElement | null>(null);
@@ -123,6 +125,9 @@ export const PixelReveal: React.FC<PixelRevealProps> = ({
     const dh = Math.max(1, Math.round(ih * scale));
     const dx = Math.floor((cw - dw) / 2);
     const dy = Math.floor((ch - dh) / 2);
+
+    if (frameRef.current)
+      frameRef.current.style.inset = [dy, cw - dx - dw, ch - dy - dh, dx].map((v) => `${v / sz.dpr}px`).join(' ');
 
     // source crop around the focus, clamped inside the image
     const zoom = md === 'zoom-pixel' ? zoomForLevel(lv) : 1;
@@ -278,23 +283,28 @@ export const PixelReveal: React.FC<PixelRevealProps> = ({
         // interrupted (revealed flipped back, or unmount): settle on what the props now ask for
         animRef.current = false;
         const now = inputs.current;
-        drawRef.current(now.revealed ? 1 : now.level);
+        drawRef.current(now.revealed ? 1 : now.level());
       }
     };
   }, [revealed]);
 
-  // follow the level prop (cheap no-op unless something visible changed)
+  // follow the level (cheap no-op unless something visible changed)
+  useGameLoop(() => {
+    if (!animRef.current) drawRef.current(level());
+  }, !revealed);
   useLayoutEffect(() => {
     if (animRef.current) return;
-    draw(revealed ? 1 : level);
+    draw(revealed ? 1 : level());
     // draw reads the latest inputs through refs
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [level, size, ready, fx, fy, mode, revealed]);
+  }, [size, ready, fx, fy, mode, revealed]);
 
   return (
-    <div ref={boxRef} className={`relative overflow-hidden ${className}`}>
+    <div ref={boxRef} className={className}>
       <canvas ref={canvasRef} role="img" aria-label={alt} className="absolute inset-0 w-full h-full" />
-      <div ref={flashRef} className="absolute inset-0 bg-white opacity-0 pointer-events-none" aria-hidden />
+      <div ref={frameRef} className="quiz-photo-frame" aria-hidden>
+        <div ref={flashRef} className="absolute inset-0 bg-white opacity-0" />
+      </div>
       {broken && (
         <p className="absolute inset-0 flex items-center justify-center p-4 text-center text-sm sm:text-base font-bold text-stone-200 break-keep">
           사진을 열 수 없습니다. 패스로 넘어가 주세요.

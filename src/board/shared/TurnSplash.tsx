@@ -38,16 +38,27 @@ export function useTurnSplash(info: TurnSplashInfo | null | undefined) {
     lastPlayer.current = info.player.id;
     setShown(key);
     const t = setTimeout(() => setShown(null), SPLASH_MS);
-    return () => clearTimeout(t);
+    // A new hand-over (or a move starting) within the second ends this card too: it must not hold the next Enter
+    return () => {
+      clearTimeout(t);
+      setShown(null);
+    };
     // Once per hand-over: `info` is a new object every render
   }, [key]);
 
-  // Any key dismisses it too (Space throws the sticks right away)
+  // Any key dismisses it too (Space throws the sticks right away). Enter only dismisses: it is a remote's OK, pressed to
+  // close the card, and must not also drop a stone in the column the last player left focused.
   useEffect(() => {
     if (shown === null) return;
-    const hide = () => setShown(null);
-    window.addEventListener('keydown', hide);
-    return () => window.removeEventListener('keydown', hide);
+    const hide = (e: KeyboardEvent) => {
+      setShown(null);
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', hide, true);
+    return () => window.removeEventListener('keydown', hide, true);
   }, [shown]);
 
   return {

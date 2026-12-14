@@ -4,6 +4,7 @@ import { MEMBER_COLORS } from '../../data/roster';
 import type { Team } from '../types';
 import type { HuddleApi } from './huddle';
 import { HUDDLE_MS } from './huddle';
+import { focusKeyHomeSoon } from './keyNav';
 import { formatClock, LAST_SECONDS } from './turnClock';
 
 /** Seconds left of the move, for the turn card: red in the last seconds, grey while 작전 타임 stops it */
@@ -78,13 +79,15 @@ export const HuddleButton: React.FC<{ team: Team; huddle: HuddleApi; enabled: bo
 }) => {
   if (team.members.length < 2) return null;
   const used = huddle.used(team);
+  const off = !enabled || !huddle.can(team);
   return (
     <button
       type="button"
-      onClick={() => huddle.start(team)}
-      disabled={!enabled || !huddle.can(team)}
+      // aria-disabled, not disabled: the button keeps a remote's focus once pressed or while the computer moves
+      onClick={() => !off && huddle.start(team)}
+      aria-disabled={off}
       title={used ? '작전 타임을 이미 씀' : `${HUDDLE_MS / 1000}초 동안 팀원끼리 상의, 시간 멈춤 (팀당 1번)`}
-      className="h-8 px-2 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 flex items-center gap-1 whitespace-nowrap hover:bg-slate-100 active:translate-y-px cursor-pointer disabled:cursor-default disabled:text-slate-400 disabled:border-slate-200 disabled:hover:bg-transparent"
+      className="h-8 px-2 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 flex items-center gap-1 whitespace-nowrap hover:bg-slate-100 active:translate-y-px cursor-pointer aria-disabled:cursor-default aria-disabled:text-slate-400 aria-disabled:border-slate-200 aria-disabled:hover:bg-transparent"
     >
       <MessagesSquare className="w-3.5 h-3.5" aria-hidden />
       작전 타임 {used ? 0 : 1}
@@ -106,10 +109,11 @@ export const HintButton: React.FC<{ used: boolean; enabled: boolean; onHint: () 
 }) => (
   <button
     type="button"
-    onClick={onHint}
-    disabled={!enabled || used}
+    // aria-disabled, not disabled: the button keeps a remote's focus once pressed
+    onClick={() => enabled && !used && onHint()}
+    aria-disabled={!enabled || used}
     title={used ? '훈수를 이미 씀' : '컴퓨터가 고른 자리를 잠깐 표시 (팀당 1번)'}
-    className="h-8 px-2 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 flex items-center gap-1 whitespace-nowrap hover:bg-slate-100 active:translate-y-px cursor-pointer disabled:cursor-default disabled:text-slate-400 disabled:border-slate-200 disabled:hover:bg-transparent"
+    className="h-8 px-2 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 flex items-center gap-1 whitespace-nowrap hover:bg-slate-100 active:translate-y-px cursor-pointer aria-disabled:cursor-default aria-disabled:text-slate-400 aria-disabled:border-slate-200 aria-disabled:hover:bg-transparent"
   >
     <Lightbulb className="w-3.5 h-3.5" aria-hidden />
     훈수 {used ? 0 : 1}
@@ -129,7 +133,11 @@ export const HuddleCard: React.FC<{ team: Team; huddle: HuddleApi }> = ({ team, 
     <span className="text-2xl font-black tabular-nums text-slate-900 w-14 text-right">{formatClock(huddle.left)}</span>
     <button
       type="button"
-      onClick={huddle.end}
+      onClick={() => {
+        huddle.end();
+        // The card goes away: a player on keys goes back to the board
+        focusKeyHomeSoon();
+      }}
       title="작전 타임을 끝내고 시간을 다시 잼"
       className="text-sm font-bold text-slate-700 border border-slate-300 rounded-lg px-2.5 py-1.5 hover:bg-slate-50 active:translate-y-px cursor-pointer"
     >

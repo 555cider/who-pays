@@ -12,8 +12,11 @@ import { exitKind, rankedResults, suspenseRankOrder } from '../shared/suspense';
  *   1등 bet:  every stop is 탈락 (꼴등, …), the survivor is 1등
  *   middle:   탈락 stops first (worse ranks), then 통과 stops (better ranks)
  *
- * The final spin (two names left) is the climax: a pause, then a long spin with a slow creep
- * that stops right at a border, then the wheel collapses onto the one left.
+ * Several winners (`count`, the bet ranks targetRank … targetRank+count-1): the spins stop once `count` names are
+ * left, and those take the bet ranks together (seat order; nobody ranked them against each other).
+ *
+ * The final spin (count+1 names left) is the climax: a pause, then a long spin with a slow creep
+ * that stops right at a border, then the wheel collapses onto the ones left.
  *
  * Fairness: the stop slice is drawn uniformly (randInt) before the spin and the spin distance is
  * solved so the decelerating wheel stops inside that slice. Where inside the slice it stops is
@@ -31,7 +34,7 @@ const EASE_POW = 2.7;
 const EASE_POW_FINAL = 3.8;
 /** Before the first spin */
 const LEAD = 0.35;
-/** Pause before the final spin ("마지막 두 명") */
+/** Pause before the final spin ("마지막 n명") */
 const LEAD_FINAL = 1.6;
 /** Stopped slice stays highlighted for this long */
 const REVEAL = 0.75;
@@ -45,9 +48,9 @@ export type WheelKind = 'out' | 'safe';
 export interface WheelPlayer {
   participant: Participant;
   seat: number;
-  /** Still on the wheel (the last one left stays true) */
+  /** Still on the wheel (the ones left at the end stay true) */
   alive: boolean;
-  /** 1 = first slice the pointer stopped on; undefined for the one left */
+  /** 1 = first slice the pointer stopped on; undefined for the ones left */
   outNo?: number;
   rank?: number;
   kind?: WheelKind;
@@ -63,23 +66,25 @@ export interface WheelSlice {
 }
 
 export type WheelEvent =
-  /** Two names left: the pause before the final spin */
+  /** count+1 names left: the pause before the final spin */
   | { type: 'climax'; ids: string[] }
   /** A spin starts. `rank`/`kind` = what the stop slice gets; `deciding` = final spin */
   | { type: 'round'; round: number; alive: number; deciding: boolean; duration: number; rank: number; kind: WheelKind }
   /** Pointer passed `count` slice borders this step; speed = current / initial angular speed */
   | { type: 'tick'; count: number; speed: number }
-  /** On the final stop `left` is the name left on the wheel, who takes the bet rank */
-  | { type: 'stop'; victim: string; rank: number; kind: WheelKind; outNo: number; deciding: boolean; left?: string }
-  | { type: 'remove'; victim: string; left?: string }
-  /** `left` took the bet rank (`rank`) */
-  | { type: 'finish'; left: string; rank: number };
+  /** On the final stop `left` are the names left on the wheel, who take the bet ranks */
+  | { type: 'stop'; victim: string; rank: number; kind: WheelKind; outNo: number; deciding: boolean; left?: string[] }
+  | { type: 'remove'; victim: string; left?: string[] }
+  /** `left` took the bet ranks from `rank` on */
+  | { type: 'finish'; left: string[]; rank: number };
 
 export type WheelPhase = 'lead' | 'spin' | 'reveal' | 'remove' | 'done';
 
 export class WheelGame {
   public readonly players: WheelPlayer[];
   public readonly targetRank: number;
+  /** Bet ranks from targetRank on: the names left once the spins stop */
+  public readonly count: number;
   /** Rank handed to the 1st, 2nd … stop */
   public readonly order: number[];
   public phase: WheelPhase = 'lead';
@@ -91,8 +96,8 @@ export class WheelGame {
   public victim = '';
   /** Stop slice drawn before the spin; the sim checks the geometry agrees */
   public planned = '';
-  /** Name left on the wheel after the final spin (takes targetRank) */
-  public left = '';
+  /** Names left on the wheel after the final spin, seat order (take the bet ranks) */
+  public left: string[] = [];
   /** Whether the current round is the final spin (or its pause) */
   public deciding = false;
 
@@ -109,16 +114,18 @@ export class WheelGame {
   private lastIdx = -1;
   private outs = 0;
   private finishSent = false;
-  /** n=2: the climax event for the opening pause was sent */
+  /** n=count+1: the climax event for the opening pause was sent */
   private introSent = false;
   private readonly rng: Rng;
 
-  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand) {
+  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand, targetCount = 1) {
     this.rng = rng;
     this.players = participants.map((p, seat) => ({ participant: p, seat, alive: true }));
     const n = this.players.length;
     this.targetRank = Math.min(Math.max(1, Math.round(targetRank) || 1), Math.max(1, n));
-    this.order = suspenseRankOrder(n, this.targetRank);
+    // someone has to get away: at most n-1 winners, and none past the last rank
+    this.count = Math.max(1, Math.min(Math.round(targetCount) || 1, n - this.targetRank + 1, n - 1));
+    this.order = suspenseRankOrder(n, this.targetRank, this.count);
     this.ring = this.players.map((p) => p.participant.id);
     for (const id of this.ring) this.widths.set(id, TAU / Math.max(1, n));
     // Random starting rotation so the first slice is not always under the pointer
@@ -129,9 +136,9 @@ export class WheelGame {
       if (only) {
         only.rank = this.targetRank;
         only.outAt = 0;
-        this.left = only.participant.id;
+        this.left = [only.participant.id];
       }
-    } else if (n === 2) {
+    } else if (n === this.count + 1) {
       // The only spin is the final one: give it the same build-up
       this.deciding = true;
       this.phaseLen = LEAD_FINAL;
@@ -159,7 +166,7 @@ export class WheelGame {
   /** What the next/current stop hands out */
   get stake(): { rank: number; kind: WheelKind } | null {
     const rank = this.order[this.outs - (this.phase === 'reveal' || this.phase === 'remove' ? 1 : 0)];
-    return rank === undefined ? null : { rank, kind: exitKind(rank, this.targetRank) };
+    return rank === undefined ? null : { rank, kind: exitKind(rank, this.targetRank, this.count) };
   }
 
   /** Current slice layout (wheel-local angles) */
@@ -216,7 +223,7 @@ export class WheelGame {
       }
       case 'reveal':
         if (k >= 1) {
-          const final = this.ring.length <= 2;
+          const final = this.ring.length <= this.count + 1;
           this.phase = 'remove';
           this.phaseT = 0;
           this.phaseLen = final ? REMOVE_FINAL : REMOVE;
@@ -242,11 +249,11 @@ export class WheelGame {
           const m = this.ring.length;
           for (const id of this.ring) this.widths.set(id, TAU / m);
           this.widths.delete(this.victim);
-          if (m <= 1) {
+          if (m <= this.count) {
             this.phase = 'done';
             this.finishSent = true;
             ev.push({ type: 'finish', left: this.left, rank: this.targetRank });
-          } else if (m === 2) {
+          } else if (m === this.count + 1) {
             this.phase = 'lead';
             this.phaseT = 0;
             this.phaseLen = LEAD_FINAL;
@@ -285,11 +292,11 @@ export class WheelGame {
     this.phase = 'spin';
     this.phaseT = 0;
     this.victim = '';
-    this.deciding = m === 2;
+    this.deciding = m === this.count + 1;
     this.pow = this.deciding ? EASE_POW_FINAL : EASE_POW;
 
     // Early rounds are quicker, later ones longer; the final spin is long with a slow creep.
-    const progress = n > 2 ? (n - m) / (n - 2) : 1;
+    const progress = n > this.count + 1 ? (n - m) / (n - this.count - 1) : 1;
     const dur = this.deciding ? randRange(5.6, 6.4, rng) : 1.7 + 0.6 * progress + rng() * 0.4;
     this.phaseLen = dur;
 
@@ -320,7 +327,7 @@ export class WheelGame {
       deciding: this.deciding,
       duration: dur,
       rank,
-      kind: exitKind(rank, this.targetRank),
+      kind: exitKind(rank, this.targetRank, this.count),
     });
   }
 
@@ -333,19 +340,18 @@ export class WheelGame {
     victim.alive = false;
     victim.outNo = this.outs;
     victim.rank = rank;
-    victim.kind = exitKind(rank, this.targetRank);
+    victim.kind = exitKind(rank, this.targetRank, this.count);
     victim.outAt = this.elapsed;
     this.victim = id;
 
     const alive = this.alive;
-    const final = alive.length <= 1;
+    const final = alive.length <= this.count;
     if (final) {
-      const last = alive[0];
-      if (last) {
-        last.rank = this.targetRank;
-        last.outAt = this.elapsed;
-        this.left = last.participant.id;
-      }
+      alive.forEach((p, i) => {
+        p.rank = this.targetRank + i;
+        p.outAt = this.elapsed;
+      });
+      this.left = alive.map((p) => p.participant.id);
     }
     ev.push({
       type: 'stop',
@@ -365,7 +371,12 @@ export class WheelGame {
     return rankedResults(
       this.players,
       (p) => p.outAt ?? this.elapsed,
-      (p) => (p.outNo ? `${p.outNo}번째 ${p.kind === 'safe' ? '통과' : '탈락'}` : '마지막까지 남음'),
+      (p) =>
+        p.outNo
+          ? `${p.outNo}번째 ${p.kind === 'safe' ? '통과' : '탈락'}`
+          : this.count > 1
+            ? '끝까지 남음'
+            : '마지막까지 남음',
     );
   }
 }

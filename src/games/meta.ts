@@ -22,6 +22,10 @@ export interface GameMeta<Id extends string = string> {
    * lobby's rank pick. Such a game always plays for 꼴등: a 1등 bet would make the bomb a good thing to get.
    */
   fixedLoser?: string;
+  /** Draws 2~3 winners at once (the lobby's 당첨 인원); other games play for one only */
+  multiWinners?: true;
+  /** Plays with files picked on the device (photos): left out of the TV app, where there is no file picker */
+  deviceFiles?: true;
 }
 
 /** Keeps the literal id, so the registry can derive `GameId` from the list of games. */

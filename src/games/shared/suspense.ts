@@ -13,19 +13,27 @@ import type { GameResult, Participant } from '../../types';
  *   n=5, t=3:            5 4 1 2   → last one left is 3등
  */
 
-/** Ranks handed out to the 1st, 2nd … (n-1)th removed player; the player left takes `target`. */
-export function suspenseRankOrder(n: number, targetRank: number): number[] {
-  if (n <= 1) return [];
-  const t = Math.min(n, Math.max(1, Math.round(targetRank)));
+/**
+ * Ranks handed out to the 1st, 2nd … removed player. With several winners (`count`, the paying ranks targetRank …
+ * targetRank+count-1) the ranks outside that band go the same way, and the `count` players left take the band
+ * together: the order is n - count long.
+ *
+ *   n=6, t=5, count=2 (꼴등 2명): 1 2 3 4 → the two left are 5등·꼴등
+ *   n=6, t=1, count=2 (1·2등):    6 5 4 3 → the two left are 1·2등
+ */
+export function suspenseRankOrder(n: number, targetRank: number, count = 1): number[] {
+  const k = Math.max(1, Math.round(count));
+  if (n <= k) return [];
+  const t = Math.min(n - k + 1, Math.max(1, Math.round(targetRank)));
   const order: number[] = [];
-  for (let r = n; r > t; r--) order.push(r);
+  for (let r = n; r > t + k - 1; r--) order.push(r);
   for (let r = 1; r < t; r++) order.push(r);
   return order;
 }
 
-/** 'out' (탈락, worse than the bet rank) or 'safe' (통과/탈출, better than the bet rank) */
-export function exitKind(rank: number, targetRank: number): 'out' | 'safe' {
-  return rank > targetRank ? 'out' : 'safe';
+/** 'out' (탈락, worse than the paying band) or 'safe' (통과/탈출, better than it) */
+export function exitKind(rank: number, targetRank: number, count = 1): 'out' | 'safe' {
+  return rank > targetRank + Math.max(1, Math.round(count)) - 1 ? 'out' : 'safe';
 }
 
 /**

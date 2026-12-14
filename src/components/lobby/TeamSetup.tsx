@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Bot, Check, GripVertical, Info, Shuffle } from 'lucide-react';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Bot, Check, GripVertical, Info, Shuffle } from 'lucide-react';
 import type { Participant } from '../../types';
 import { MEMBER_COLORS } from '../../data/roster';
 import { josa } from '../../utils/josa';
@@ -50,6 +51,25 @@ export const TeamSetup: React.FC<TeamSetupProps> = ({
   const [over, setOver] = useState<{ team: number; before?: string } | null>(null);
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const closeMenu = useCallback(() => setMenuFor(null), []);
+  // A member moved from the menu keeps the focus (the menu item that had it is gone)
+  const listRef = useRef<HTMLDivElement>(null);
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    const id = refocus.current;
+    if (!id) return;
+    refocus.current = null;
+    listRef.current?.querySelector<HTMLElement>(`[data-member-row="${id}"]`)?.focus();
+  }, [teams, menuFor]);
+  // Back (TV remote, phone) closes the open menu and leaves the focus on its member, instead of leaving the app
+  useBackLayer(menuFor !== null, () => {
+    refocus.current = menuFor;
+    setMenuFor(null);
+  });
+  const moveFromMenu = (memberId: string, to: number, beforeId?: string) => {
+    refocus.current = memberId;
+    setMenuFor(null);
+    onMove(memberId, to, beforeId);
+  };
   const endDrag = () => {
     setDragId(null);
     setOver(null);
@@ -138,6 +158,7 @@ export const TeamSetup: React.FC<TeamSetupProps> = ({
           <div>
             <p className="text-xs font-bold text-slate-600 mb-2">팀 구성</p>
             <div
+              ref={listRef}
               className={`grid gap-2.5 sm:gap-3 ${
                 teams.length === 2
                   ? 'grid-cols-2'
@@ -218,10 +239,14 @@ export const TeamSetup: React.FC<TeamSetupProps> = ({
                                 <MoveMenu
                                   teams={teams}
                                   current={ti}
+                                  index={mi}
                                   onPick={(to) => {
-                                    setMenuFor(null);
-                                    if (to !== ti) onMove(m.id, to);
+                                    if (to !== ti) moveFromMenu(m.id, to);
                                   }}
+                                  onOrder={(step) =>
+                                    // Before the previous teammate, or before the one after the next (the end if none)
+                                    moveFromMenu(m.id, ti, step < 0 ? t.members[mi - 1]?.id : t.members[mi + 2]?.id)
+                                  }
                                   onClose={closeMenu}
                                 />
                               )
@@ -263,8 +288,7 @@ export const TeamSetup: React.FC<TeamSetupProps> = ({
               })}
             </div>
             <p className="mt-2 text-xs text-slate-500 break-keep">
-              이름을 끌어 팀이나 순서를 옮깁니다. 이름을 누르면 옮길 팀을 고를 수 있습니다. 팀 안에서는 앞 사람부터
-              차례대로 둡니다.
+              이름을 끌거나 눌러 팀과 순서를 바꿉니다. 팀 안에서는 앞 사람부터 차례대로 둡니다.
             </p>
           </div>
 
@@ -362,11 +386,12 @@ const MemberRow: React.FC<{
     )}
     <button
       type="button"
+      data-member-row={member.id}
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       onClick={onToggleMenu}
-      title="끌어서 이동, 눌러서 팀 선택"
+      title="끌어서 이동, 눌러서 팀·순서 선택"
       aria-haspopup="menu"
       aria-expanded={menuOpen}
       className={`w-full flex items-center gap-2 pl-1.5 pr-2 py-1 rounded-xl border text-left cursor-grab active:cursor-grabbing transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 ${
@@ -386,20 +411,39 @@ const MemberRow: React.FC<{
   </li>
 );
 
-/** "옮길 팀" popup of a member row: arrow keys move, Esc or a click outside closes */
+/**
+ * Popup of a member row: the team to move to, then 앞으로·뒤로 in the team's order. Up·down move through it; Esc, a
+ * click outside, or focus leaving it (left·right on a remote) closes it.
+ */
 const MoveMenu: React.FC<{
   teams: Team[];
   current: number;
+  /** The member's place in its team */
+  index: number;
   onPick: (to: number) => void;
+  /** -1 one place earlier, 1 one place later */
+  onOrder: (step: -1 | 1) => void;
   onClose: () => void;
-}> = ({ teams, current, onPick, onClose }) => {
+}> = ({ teams, current, index, onPick, onOrder, onClose }) => {
   const ref = useRef<HTMLDivElement>(null);
+  // Opens upward when it would run under the lobby's start bar (or off screen) and fits above the row
+  const [up, setUp] = useState(false);
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    const row = menu?.parentElement;
+    if (!menu || !row) return;
+    const limit = document.querySelector('[data-start-bar]')?.getBoundingClientRect().top ?? innerHeight;
+    const r = menu.getBoundingClientRect();
+    const top = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+    if (r.bottom > limit - 8 && row.getBoundingClientRect().top - r.height - 8 > top) setUp(true);
+  }, []);
   useEffect(() => {
     const items = () => [...(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
     items()
       .find((b) => !b.getAttribute('aria-disabled'))
       ?.focus();
-    const trigger = ref.current?.parentElement?.querySelector<HTMLButtonElement>('[aria-haspopup]');
+    const row = ref.current?.parentElement;
+    const trigger = row?.querySelector<HTMLButtonElement>('[aria-haspopup]');
     const close = (refocus: boolean) => {
       onClose();
       if (refocus) trigger?.focus();
@@ -416,23 +460,34 @@ const MoveMenu: React.FC<{
       }
     };
     const onDown = (e: PointerEvent) => {
-      const row = ref.current?.parentElement;
       if (row && !row.contains(e.target as Node)) close(false);
+    };
+    // Focus moved elsewhere on the page (no related target: the window lost focus, the menu stays)
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.relatedTarget && row && !row.contains(e.relatedTarget as Node)) close(false);
     };
     document.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown);
+    row?.addEventListener('focusout', onFocusOut);
     return () => {
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDown);
+      row?.removeEventListener('focusout', onFocusOut);
     };
   }, [onClose]);
+
+  const size = teams[current].members.length;
+  const ITEM =
+    'w-full flex items-center gap-2 px-3 py-1.5 text-sm font-bold focus-visible:outline-none focus-visible:bg-slate-100';
+  const on = 'text-slate-800 hover:bg-slate-50 cursor-pointer';
+  const off = 'text-slate-400 cursor-default';
 
   return (
     <div
       ref={ref}
       role="menu"
-      aria-label="옮길 팀"
-      className="absolute z-20 left-0 right-0 sm:right-auto sm:w-48 top-full mt-1 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5"
+      aria-label="팀·순서"
+      className={`absolute z-20 left-0 right-0 sm:right-auto sm:w-48 ${up ? 'bottom-full mb-1' : 'top-full mt-1'} bg-white rounded-xl border border-slate-200 shadow-lg py-1.5`}
     >
       <p className="px-3 pb-1 text-[11px] font-bold text-slate-500">옮길 팀</p>
       {teams.map((t, j) => {
@@ -445,9 +500,7 @@ const MoveMenu: React.FC<{
             aria-disabled={here || undefined}
             title={here ? '지금 팀' : `${t.name}으로 이동`}
             onClick={() => onPick(j)}
-            className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm font-bold focus-visible:outline-none focus-visible:bg-slate-100 ${
-              here ? 'text-slate-400 cursor-default' : 'text-slate-800 hover:bg-slate-50 cursor-pointer'
-            }`}
+            className={`${ITEM} ${here ? off : on}`}
           >
             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: MEMBER_COLORS[t.color].solid }} />
             <span className="flex-1 text-left">{t.name}</span>
@@ -459,6 +512,31 @@ const MoveMenu: React.FC<{
           </button>
         );
       })}
+      {size > 1 && (
+        <>
+          <p className="mt-1 px-3 pt-1.5 pb-1 border-t border-slate-100 text-[11px] font-bold text-slate-500">
+            팀 안 순서
+          </p>
+          {([-1, 1] as const).map((step) => {
+            const blocked = step < 0 ? index === 0 : index === size - 1;
+            const Icon = step < 0 ? ArrowLeft : ArrowRight;
+            return (
+              <button
+                key={step}
+                type="button"
+                role="menuitem"
+                aria-disabled={blocked || undefined}
+                title={blocked ? (step < 0 ? '이미 맨 앞' : '이미 맨 뒤') : step < 0 ? '한 칸 앞으로' : '한 칸 뒤로'}
+                onClick={() => !blocked && onOrder(step)}
+                className={`${ITEM} ${blocked ? off : on}`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                <span className="flex-1 text-left">{step < 0 ? '앞으로' : '뒤로'}</span>
+              </button>
+            );
+          })}
+        </>
+      )}
     </div>
   );
 };

@@ -10,4 +10,5 @@ export const meta = defineGame({
   playAgainLabel: '레이스 재경기',
   rankSuffix: '완주',
   kind: 'luck',
+  multiWinners: true,
 });

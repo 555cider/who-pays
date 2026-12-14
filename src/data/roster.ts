@@ -99,6 +99,24 @@ export function draftMember(members: readonly Participant[]): Participant {
   return { id: `m-${Date.now().toString(36)}`, name: '', character, color: nextFreeColor(members), selected: true };
 }
 
+/** Head counts the empty lobby offers in one press */
+export const STARTER_COUNTS = [2, 3, 4, 5, 6, 7, 8] as const;
+
+/**
+ * A whole group in one go, for when nobody wants to type names: different characters and colors, each named after
+ * its character (renamed later with the pencil button, if at all).
+ */
+export function starterMembers(count: number): Participant[] {
+  const stamp = Date.now().toString(36);
+  return CHARACTERS.slice(0, Math.min(count, CHARACTERS.length)).map((c, i) => ({
+    id: `m-${stamp}-${i}`,
+    name: c.name,
+    character: c.id,
+    color: MEMBER_COLOR_IDS[i % MEMBER_COLOR_IDS.length],
+    selected: true,
+  }));
+}
+
 /** Least-used color, so a new member stands apart from the rest. */
 export function nextFreeColor(members: readonly Participant[]): MemberColor {
   const used = new Map<MemberColor, number>();

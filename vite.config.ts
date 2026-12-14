@@ -43,7 +43,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), inlineIntoHtml()],
   build: {
     // One page-sized bundle by design (see inlineIntoHtml); a split would bring back separate files
-    chunkSizeWarningLimit: 1500,
+    chunkSizeWarningLimit: 2500,
+    // The lobby's game pictures go into that one file too
+    assetsInlineLimit: 100_000,
   },
   resolve: {
     alias: {

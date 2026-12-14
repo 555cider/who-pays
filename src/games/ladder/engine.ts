@@ -147,18 +147,21 @@ export interface LadderGame {
   lanes: LadderLane[];
   /** Rank card under each rail */
   cards: number[];
-  /** Bet rank, clamped to 1..n */
+  /** First bet rank, clamped to 1..n */
   target: number;
-  /** Card column of the bet card */
-  betSlot: number;
-  /** Start rail that lands on the bet card */
-  payer: number;
+  /** Bet ranks from `target` on: that many bet cards (several winners) */
+  count: number;
+  /** Card columns of the bet cards, by rank */
+  betSlots: number[];
+  /** Start rails that land on the bet cards, by rank */
+  payers: number[];
 }
 
 export function createLadderGame(
   participants: Participant[],
   targetRank = participants.length,
   rng: Rng = rand,
+  targetCount = 1,
 ): LadderGame {
   const n = participants.length;
   const riders = shuffle(participants, rng);
@@ -172,9 +175,10 @@ export function createLadderGame(
     return { participant, start, end: path.end, path };
   });
   const target = resolveTargetRank(Math.round(targetRank), n);
-  const betSlot = Math.max(0, cards.indexOf(target));
-  const payer = n ? lanes.find((l) => l.end === betSlot)!.start : 0;
-  return { riders, ladder, lanes, cards, target, betSlot, payer };
+  const count = Math.max(1, Math.min(Math.round(targetCount) || 1, n - target + 1));
+  const betSlots = Array.from({ length: count }, (_, i) => Math.max(0, cards.indexOf(target + i)));
+  const payers = n ? betSlots.map((slot) => lanes.find((l) => l.end === slot)!.start) : [0];
+  return { riders, ladder, lanes, cards, target, count, betSlots, payers };
 }
 
 /** Seconds (at 1×) for each part of the show */
@@ -212,8 +216,8 @@ export type LadderEvent =
   | { type: 'ride' }
   /** The last stretch starts (slow motion) */
   | { type: 'slow' }
-  /** Everyone reached the cards; `payer` (start rail) takes the bet rank */
-  | { type: 'land'; payer: number }
+  /** Everyone reached the cards; `payers` (start rails) take the bet ranks */
+  | { type: 'land'; payers: number[] }
   | { type: 'finish' };
 
 export class LadderShow {
@@ -255,7 +259,7 @@ export class LadderShow {
       out.push({ type: 'slow' });
     }
     if (this.t >= this.endAt) {
-      if (!single) out.push({ type: 'land', payer: this.game.payer });
+      if (!single) out.push({ type: 'land', payers: this.game.payers });
       this.stage = 'done';
       this.finished = true;
       out.push({ type: 'finish' });

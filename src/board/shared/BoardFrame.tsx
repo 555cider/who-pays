@@ -1,9 +1,12 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Bot, ChevronRight, Crown, Undo2, Zap } from 'lucide-react';
 import { CharacterSprite } from '../../components/character/MemberCharacter';
+import { RulesButton } from '../../components/RulesButton';
+import { SoundButton } from '../../components/SoundButton';
 import { MEMBER_COLORS, type Mood } from '../../data/roster';
 import type { Participant } from '../../types';
 import type { Team } from '../types';
+import { focusForKeys, focusKeyHomeSoon, useBoardKeys } from './keyNav';
 import { TurnSplash, useTurnSplash, type TurnSplashInfo } from './TurnSplash';
 
 /**
@@ -76,6 +79,7 @@ export const BoardFrame: React.FC<{
   const sp = useTurnSplash(splash);
   const innerRef = useRef<HTMLDivElement>(null);
   useFrameWidth(innerRef);
+  useBoardKeys();
   const vars = {
     '--board-ar': boardAspect,
     '--board-extra': boardExtra ?? '0px',
@@ -108,6 +112,8 @@ export const BoardFrame: React.FC<{
             </div>
           </div>
           <div className="flex items-center gap-1">
+            <RulesButton className="h-11 lg:h-9 px-2" />
+            <SoundButton className="h-11 lg:h-9 px-2" />
             {actions}
             <CancelButton onCancel={onCancel} hidden={finished} />
           </div>
@@ -161,40 +167,65 @@ const CancelButton: React.FC<{ onCancel: () => void; hidden: boolean }> = ({ onC
   );
 };
 
-/** 무르기 for the top bar: takes back the last move; keeps its place while it cannot */
+/**
+ * 무르기 for the top bar: takes back the last move; keeps its place while it cannot. aria-disabled, not disabled: once
+ * pressed with keys it stays shown (greyed) while it holds focus, so focus never drops to the page; a board with a
+ * `data-key-home` takes focus back right away, and the button hides as soon as focus leaves it.
+ */
 export const UndoButton: React.FC<{ onUndo: () => void; can: boolean; title?: string }> = ({
   onUndo,
   can,
   title = '방금 한 수 취소',
-}) => (
-  <button
-    type="button"
-    onClick={onUndo}
-    disabled={!can}
-    aria-hidden={!can || undefined}
-    title={title}
-    className={`h-11 lg:h-9 shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 bg-white hover:bg-slate-100 active:translate-y-px cursor-pointer ${
-      can ? '' : 'invisible'
-    }`}
-  >
-    <Undo2 className="w-3.5 h-3.5" aria-hidden />
-    무르기
-  </button>
-);
+}) => {
+  const [focused, setFocused] = useState(false);
+  const hidden = !can && !focused;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        if (!can) return;
+        onUndo();
+        focusKeyHomeSoon(e.currentTarget);
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      aria-disabled={!can}
+      aria-hidden={hidden || undefined}
+      tabIndex={hidden ? -1 : undefined}
+      title={title}
+      className={`h-11 lg:h-9 shrink-0 whitespace-nowrap flex items-center gap-1 px-2.5 rounded-lg text-xs font-semibold text-slate-700 border border-slate-200 bg-white hover:bg-slate-100 active:translate-y-px cursor-pointer aria-disabled:text-slate-400 aria-disabled:cursor-default aria-disabled:hover:bg-white ${
+        hidden ? 'invisible' : ''
+      }`}
+    >
+      <Undo2 className="w-3.5 h-3.5" aria-hidden />
+      무르기
+    </button>
+  );
+};
 
-/** The one way from a finished board to the result screen (games keep the final board in view until then) */
-export const ResultButton: React.FC<{ onClick: () => void; disabled?: boolean }> = ({ onClick, disabled }) => (
-  <button
-    type="button"
-    onClick={onClick}
-    disabled={disabled}
-    title="최종 순위와 명장면"
-    className="h-14 w-full flex items-center justify-center gap-1 rounded-2xl bg-slate-900 text-white text-lg font-black hover:bg-slate-700 disabled:opacity-40 disabled:cursor-default cursor-pointer"
-  >
-    결과 보기
-    <ChevronRight className="w-5 h-5" aria-hidden />
-  </button>
-);
+/**
+ * The one way from a finished board to the result screen (games keep the final board in view until then). A player on
+ * keys gets focus here as soon as it can be pressed.
+ */
+export const ResultButton: React.FC<{ onClick: () => void; disabled?: boolean }> = ({ onClick, disabled }) => {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!disabled) focusForKeys(ref.current);
+  }, [disabled]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title="최종 순위와 명장면"
+      className="h-14 w-full flex items-center justify-center gap-1 rounded-2xl bg-slate-900 text-white text-lg font-black hover:bg-slate-700 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+    >
+      결과 보기
+      <ChevronRight className="w-5 h-5" aria-hidden />
+    </button>
+  );
+};
 
 const Avatar: React.FC<{ team: Team; player?: Participant; mood?: Mood }> = ({ team, player, mood }) => (
   <div

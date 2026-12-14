@@ -19,15 +19,25 @@ export interface Participant {
   selected: boolean;
 }
 
-/** What the bet winner treats everyone to. */
+/** What the bet loser treats everyone to, or (`kind: 'task'`) a chore or penalty they do. Missing kind = a treat. */
 export interface BetItem {
   emoji: string;
   name: string;
+  kind?: 'task';
 }
+
+/** Item sets in the lobby: food (treats) and home·work·party penalties */
+export type BetPackId = 'food' | 'home' | 'work' | 'party';
 
 export interface BetSettings {
   targetRank: number | 'last'; // e.g. 1st, 2nd, 3rd, or 'last' (always the last finisher)
+  /** 당첨 인원, 1~3: with 2 or more, `targetRank` 'last' means the last ones (꼴등 k명), a number the first ones (1~k등) */
+  winners: number;
   item: BetItem;
+  /** The set `item` was picked from */
+  pack: BetPackId;
+  /** Last item picked in each set, brought back when switching to it */
+  picks: Partial<Record<BetPackId, BetItem>>;
 }
 
 export interface GameResult {
@@ -45,7 +55,10 @@ export interface GameResult {
  */
 export interface GameViewProps {
   participants: Participant[];
+  /** First paying rank */
   targetRank: number;
+  /** Paying ranks from `targetRank` on (1 unless the game draws several winners, `multiWinners`) */
+  targetCount: number;
   onFinish: (results: GameResult[]) => void;
   onCancel: () => void;
 }

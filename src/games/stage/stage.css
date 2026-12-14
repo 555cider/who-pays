@@ -1,0 +1,499 @@
+/*
+ * The stage every game is played on (GameShell, Stage.tsx, StageBackdrop.tsx): a dark night market filling the screen.
+ * `--su` is the stage's pixel: 1px on the TV (its layout is 1280×720) and growing with a desktop screen. On wide
+ * screens Tailwind's spacing and text sizes inside the stage are rebased on it, a step larger than elsewhere: the
+ * smallest text is 16 on 1280 (24 px on a 1080p TV), read from 3 m. Phones keep their own sizes.
+ *
+ * Cheap on a TV box: no backdrop-filter, nothing animates but transform and opacity.
+ */
+.game-stage {
+  --su: 1px;
+  --stage-panel: rgba(12, 8, 28, 0.72);
+  --stage-line: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  background: #120c24;
+}
+
+@media (min-width: 1024px) {
+  .game-stage {
+    --su: clamp(0.85px, min(100vw / 1280, 100dvh / 720), 2.4px);
+    --spacing: calc(var(--su) * 4);
+    --text-xs: calc(var(--su) * 16);
+    --text-sm: calc(var(--su) * 18);
+    --text-base: calc(var(--su) * 20);
+    --text-lg: calc(var(--su) * 23);
+    --text-xl: calc(var(--su) * 27);
+    --text-2xl: calc(var(--su) * 33);
+    --text-3xl: calc(var(--su) * 41);
+    --text-4xl: calc(var(--su) * 52);
+    --text-5xl: calc(var(--su) * 66);
+    /* Under the app header (h-16 and its 1px border) */
+    height: calc(100dvh - 4rem - 1px);
+    min-height: 480px;
+  }
+}
+
+/* Unseen on the night, and a filter is drawn anew with every frame of the sprite under it */
+.game-stage .drop-shadow-sm {
+  filter: none;
+}
+
+/*
+ * What moves over the field moves on layers of its own (`translate3d`, `will-change`): drawn into the field's, each
+ * step would paint the backdrop and the table under it again, which is what costs a TV its frames.
+ */
+.stage-backdrop,
+.stage-hud,
+.stage-board {
+  will-change: transform;
+}
+
+/* ---- HUD ---- */
+.stage-hud {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--su) * 8);
+}
+.stage-hud-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--su) * 10);
+}
+@media (min-width: 1024px) {
+  /* The danger pill stays in the middle whatever the two sides hold */
+  .stage-hud {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+  }
+  .stage-hud-group {
+    flex-wrap: nowrap;
+  }
+  .stage-hud > :last-child {
+    justify-content: flex-end;
+  }
+}
+.stage-hud-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35em;
+  font-size: var(--text-lg);
+  font-weight: 900;
+  white-space: nowrap;
+}
+.stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.2em 0.7em;
+  border-radius: 999px;
+  background: var(--stage-panel);
+  border: 1px solid var(--stage-line);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stage-chip[data-tone='pay'] {
+  background: #e11d48;
+  border-color: #fb7185;
+}
+.stage-chip[data-tone='final'] {
+  background: #fbbf24;
+  border-color: #fde68a;
+  color: #2a1a04;
+}
+.stage-hud button {
+  background: var(--stage-panel);
+  border: 1px solid var(--stage-line);
+  color: #e9e4f5;
+}
+.stage-hud button:hover,
+.stage-hud button[aria-pressed='true'] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+/* TV: icons alone until the remote comes up to them, so the game keeps the eye */
+html.tv .stage-hud-controls:not(:focus-within) button {
+  width: auto;
+  opacity: 0.6;
+  padding-inline: calc(var(--su) * 8);
+}
+html.tv .stage-hud-controls:not(:focus-within) button > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 639px) {
+  .stage-hud {
+    gap: 6px;
+  }
+  .stage-hud-group {
+    gap: 5px;
+  }
+  .stage-hud-title {
+    font-size: 16px;
+  }
+  .stage-chip {
+    font-size: 12px;
+  }
+}
+
+/* ---- Field and standings ---- */
+.stage-layout {
+  position: relative;
+  /* A phone grows with its content (12 rows of standings, a phone on its side) and the page scrolls */
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--su) * 12);
+}
+.stage-field {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  height: var(--field-phone-h, min(104vw, 62dvh));
+  min-height: 320px;
+  container-type: size;
+}
+@media (min-width: 1024px) {
+  .stage-layout {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .stage-layout[data-board] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(var(--su) * 268);
+    grid-template-rows: minmax(0, 1fr);
+    gap: calc(var(--su) * 16);
+  }
+  .stage-field {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+}
+
+.stage-board {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--su) * 10);
+  min-height: 0;
+}
+.stage-note {
+  padding: calc(var(--su) * 10) calc(var(--su) * 14);
+  border-radius: calc(var(--su) * 14);
+  background: var(--stage-panel);
+  border: 1px solid var(--stage-line);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.4;
+  word-break: keep-all;
+}
+.stage-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.stage-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  min-width: 0;
+  height: 40px;
+  padding-inline: 0.5em;
+  border-radius: 12px;
+  background: var(--stage-panel);
+  border: 1px solid var(--stage-line);
+  font-size: 14px;
+  font-weight: 800;
+  transition:
+    background-color 0.25s,
+    opacity 0.25s;
+}
+.stage-row-rank {
+  flex: none;
+  min-width: 1.9em;
+  text-align: center;
+  font-weight: 900;
+  color: #cbc3dd;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.stage-row-face {
+  flex: none;
+  width: 2.1em;
+  height: 2.1em;
+}
+.stage-row-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-row-status {
+  flex: none;
+  font-size: 0.82em;
+  color: #d8d1e8;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.stage-row[data-tone='turn'] {
+  background: rgba(251, 191, 36, 0.3);
+  border-color: #fbbf24;
+}
+.stage-row[data-tone='safe'] {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(52, 211, 153, 0.7);
+}
+.stage-row[data-tone='safe'] :is(.stage-row-rank, .stage-row-status) {
+  color: #a7f3d0;
+}
+.stage-row[data-tone='out'] {
+  opacity: 0.55;
+}
+.stage-row[data-tone='out'] .stage-row-face {
+  filter: grayscale(1);
+}
+.stage-row[data-tone='pay'] {
+  background: rgba(225, 29, 72, 0.62);
+  border-color: #fda4af;
+}
+.stage-row[data-tone='pay'] :is(.stage-row-rank, .stage-row-status) {
+  color: #fff;
+}
+@media (min-width: 1024px) {
+  .stage-rows {
+    flex: 1 1 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(var(--rows), minmax(0, calc(var(--su) * 50)));
+    gap: calc(var(--su) * 6);
+  }
+  .stage-rows[data-many] {
+    grid-auto-flow: column;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stage-row {
+    height: auto;
+    border-radius: calc(var(--su) * 12);
+    font-size: calc(var(--su) * 20);
+  }
+  .stage-rows[data-many] .stage-row {
+    font-size: calc(var(--su) * 16);
+  }
+  .stage-rows[data-many] :is(.stage-row-face, .stage-row-status) {
+    display: none;
+  }
+}
+
+/* ---- Calls and cards over the field ---- */
+.stage-call-slot,
+.stage-card-slot {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  padding-inline: calc(var(--su) * 12);
+  pointer-events: none;
+}
+.stage-call-slot[data-at='top'],
+.stage-card-slot[data-at='top'] {
+  top: calc(var(--su) * 8);
+}
+.stage-call-slot[data-at='bottom'],
+.stage-card-slot[data-at='bottom'] {
+  bottom: calc(var(--su) * 10);
+}
+.stage-card-slot[data-at='middle'] {
+  inset-block: 0;
+  align-items: center;
+}
+.stage-call {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  max-width: 100%;
+  padding: 0.35em 1em;
+  border-radius: 999px;
+  background: rgba(12, 8, 28, 0.86);
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  font-size: 15px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+@media (max-width: 1023px) {
+  /* Three long names take a second line */
+  .stage-call {
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 1.4em;
+    white-space: normal;
+    word-break: keep-all;
+    text-align: center;
+  }
+}
+.stage-call > svg {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+}
+.stage-call[data-tone='turn'],
+.stage-call[data-tone='final'] {
+  border-color: #fbbf24;
+  color: #fde68a;
+}
+.stage-call[data-tone='safe'] {
+  background: #047857;
+  border-color: #6ee7b7;
+}
+.stage-call[data-tone='out'] {
+  background: #3b3350;
+  border-color: #a79fc0;
+}
+.stage-call[data-tone='pay'] {
+  background: #e11d48;
+  border-color: #fecdd3;
+}
+.stage-card {
+  max-width: 100%;
+  padding: 0.7em 1.6em;
+  border-radius: 1.4em;
+  text-align: center;
+  background: rgba(12, 8, 28, 0.92);
+  border: 3px solid #fbbf24;
+  font-size: 16px;
+  font-weight: 900;
+}
+.stage-card[data-tone='pay'] {
+  background: #be123c;
+  border-color: #fecdd3;
+}
+.stage-card[data-tone='win'] {
+  background: #f59e0b;
+  border-color: #fef3c7;
+  color: #2a1a04;
+}
+.stage-card-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  font-size: 1.9em;
+  line-height: 1.2;
+}
+.stage-card[data-tone='final'] .stage-card-title {
+  color: #fcd34d;
+}
+.stage-card-title > svg {
+  flex: none;
+  width: 1.1em;
+  height: 1.1em;
+}
+.stage-card-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  margin-top: 0.2em;
+  font-size: 1.35em;
+}
+.stage-card-sub {
+  margin-top: 0.3em;
+  font-weight: 700;
+  word-break: keep-all;
+}
+@media (min-width: 1024px) {
+  .stage-call {
+    font-size: calc(var(--su) * 24);
+  }
+  .stage-card {
+    font-size: calc(var(--su) * 23);
+  }
+}
+
+/* ---- Backdrop ---- */
+@keyframes stage-twinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+.stage-bulb {
+  will-change: opacity;
+  animation: stage-twinkle 3.6s infinite ease-in-out;
+}
+.stage-bulb-1 {
+  animation-delay: -1.2s;
+}
+.stage-bulb-2 {
+  animation-delay: -2.4s;
+}
+.stage-mood {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.6s;
+}
+.stage-mood[data-on] {
+  opacity: 1;
+}
+.stage-mood-tense {
+  background: radial-gradient(ellipse at 50% 60%, transparent 45%, rgba(225, 29, 72, 0.5) 100%);
+}
+.stage-mood-final {
+  background: radial-gradient(ellipse at 50% 64%, transparent 28%, rgba(6, 3, 16, 0.8) 72%);
+}
+.stage-mood-win {
+  background: radial-gradient(ellipse at 50% 60%, rgba(255, 214, 120, 0.5), transparent 65%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .stage-bulb {
+    animation: none;
+  }
+}
+
+/* ---- The app header over the stage (desktop, phone): the same night, so the page reads as one screen ---- */
+[data-phase='game'] > header {
+  background: #120c24;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+[data-phase='game'] > header :is(h1, p) {
+  color: #fff;
+}
+[data-phase='game'] > header button {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #e9e4f5;
+}
+[data-phase='game'] > header button:hover:enabled {
+  background: rgba(255, 255, 255, 0.18);
+}
+[data-phase='game'] > header button svg {
+  color: #fcd34d;
+}
+
+/* ---- TV: the stage runs to the screen's edge, its content keeps the safe area ---- */
+/* `body` outweighs the TV rules of index.css for every screen */
+html.tv body [data-phase='game'] {
+  padding: 0;
+}
+html.tv .game-stage {
+  height: 100vh;
+  padding: var(--tv-safe-y) var(--tv-safe-x);
+}
+html.tv body .game-stage :focus-visible:not([data-focus-anchor]) {
+  outline-color: #fff;
+  box-shadow: 0 0 0 9px #0f172a;
+}

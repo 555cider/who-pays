@@ -16,7 +16,12 @@ import { rankedResults } from '../shared/suspense';
  * - Once that group is down to two players it sits out ("결정전 대기") until every other rank is
  *   final, then plays alone as 운명의 결정전 — slower chant, re-throws on a tie, longer hold.
  *
- * Fairness: members of a group are treated symmetrically (uniform shuffle for pairs and bye,
+ * Several winners (`count`, the bet ranks target … target+count-1, the top or the bottom of the table): what is
+ * left to decide is who falls on which side of the band's edge (ranks `edge` | `edge`+1). The group holding both
+ * ranks keeps them together: an odd group's bye joins the side that does, and an even group that would split
+ * exactly there sends two members through on a bye instead. That edge pair is the 운명의 결정전.
+ *
+ * Fairness: members of a group are treated symmetrically (uniform shuffle for pairs and byes,
  * every throw uniform), so every seat's final rank is uniform whatever the bet rank is.
  *
  * Pure TS: time only moves through update(dt), all randomness comes from the rng argument.
@@ -90,8 +95,9 @@ export interface RpsGroup {
   hi: number;
   members: string[];
   pairs: RpsPair[];
-  bye: string | null;
-  /** The bye joins the losers (bet-rank group, bet rank in the lower part) */
+  /** Members sitting this round out: one in an odd group, two where an even group must not split at the edge */
+  byes: string[];
+  /** The byes join the losers (bet-rank group, bet rank in the lower part) */
   byeDown: boolean;
   /** The bet-rank pair sitting out until every other rank is final */
   held: boolean;
@@ -107,7 +113,7 @@ export type RpsEvent =
   /** step 0 = 가위, 1 = 바위 (step 2 = 보 comes with the reveal) */
   | { type: 'beat'; step: 0 | 1; retry: boolean; finale: boolean }
   | { type: 'reveal'; retry: boolean; pairs: number; wins: number; draws: number; finale: boolean; throws: number }
-  /** The finale throw that settles the bet rank: `target` is the player who takes it */
+  /** The finale throw that settles the bet rank: `target` is the finalist who takes a bet rank */
   | { type: 'verdict'; winner: string; loser: string; target: string }
   | { type: 'split'; round: number; decided: { id: string; rank: number }[] }
   | { type: 'finish' };
@@ -138,8 +144,12 @@ export const MARK_KO: Record<Mark, string> = { win: '승', lose: '패', bye: '�
 
 export class RpsGame {
   public readonly players: RpsPlayer[];
-  /** Bet rank, clamped to 1..n */
+  /** First bet rank, clamped to 1..n */
   public readonly target: number;
+  /** Bet ranks from `target` on (several winners) */
+  public readonly count: number;
+  /** Several winners: the band ends between `edge` and `edge`+1, the ranks the 결정전 is played for */
+  public readonly edge: number;
   /** All groups sorted by rank range (size 1 = decided) */
   public groups: RpsGroup[];
   public phase: RpsPhase = 'start';
@@ -163,10 +173,14 @@ export class RpsGame {
   private beatsSent = 0;
   private finishSent = false;
 
-  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand) {
+  constructor(participants: Participant[], targetRank = participants.length, rng: Rng = rand, targetCount = 1) {
     this.rng = rng;
     const n = participants.length;
     this.target = Math.min(Math.max(1, Math.round(targetRank)), Math.max(1, n));
+    // someone has to get away: at most n-1 winners, and none past the last rank
+    this.count = Math.max(1, Math.min(Math.round(targetCount) || 1, n - this.target + 1, n - 1));
+    const end = this.target + this.count - 1;
+    this.edge = end < n ? end : this.target - 1;
     this.players = participants.map((p, seat) => ({
       participant: p,
       seat,
@@ -183,7 +197,7 @@ export class RpsGame {
             hi: n,
             members: participants.map((p) => p.id),
             pairs: [],
-            bye: null,
+            byes: [],
             byeDown: false,
             held: false,
           },
@@ -208,9 +222,25 @@ export class RpsGame {
     return this.groups.filter((g) => g.members.length > 1);
   }
 
-  /** Undecided group holding the bet rank */
+  /** The rank pays (one of the bet ranks) */
+  inBand(rank: number | undefined): boolean {
+    return rank !== undefined && rank >= this.target && rank < this.target + this.count;
+  }
+
+  /** Undecided group still deciding who pays: it holds the bet rank (several winners: both sides of the edge) */
   get targetGroup(): RpsGroup | undefined {
+    if (this.count > 1) return this.open.find((g) => g.lo <= this.edge && this.edge < g.hi);
     return this.open.find((g) => g.lo <= this.target && this.target <= g.hi);
+  }
+
+  /** Which finalist of a two-player group pays: its better rank pays (winner) or its worse one (loser) */
+  payingSide(g: { lo: number }): 'winner' | 'loser' {
+    return this.inBand(g.lo) ? 'winner' : 'loser';
+  }
+
+  /** Players holding a bet rank so far, best first */
+  get payers(): RpsPlayer[] {
+    return this.players.filter((p) => this.inBand(p.rank)).sort((a, b) => a.rank! - b.rank!);
   }
 
   /** Pairs throwing in the current chant */
@@ -318,20 +348,25 @@ export class RpsGame {
     this.retry = false;
     const tg = this.targetGroup;
     for (const g of open) {
-      g.bye = null;
+      g.byes = [];
       g.byeDown = false;
       g.pairs = [];
       g.held = g === tg && g.members.length === 2 && open.length > 1;
       if (g.held) continue;
       const order = shuffle(g.members, this.rng);
-      if (order.length % 2) {
-        // the shuffle is uniform, so taking the last member is a uniform random bye
-        g.bye = order.pop()!;
+      const m = order.length;
+      /** Several winners: members of this group above the edge (winners' side) */
+      const above = this.edge - g.lo + 1;
+      // An even bet group that would split right at the edge sends two through (both up), so the edge stays inside
+      const twoByes = g === tg && this.count > 1 && m >= 4 && m % 2 === 0 && above === m / 2;
+      if (m % 2 || twoByes) {
+        // the shuffle is uniform, so taking the last members is a uniform random bye
+        g.byes = order.splice(m % 2 ? m - 1 : m - 2);
         // Normally a bye counts as a win. In the bet-rank group it joins the side the bet rank
         // falls in, so the bet rank never ends up alone before its 1:1 결정전.
         const p = order.length / 2;
-        g.byeDown = g === tg && this.target >= g.lo + p + 1;
-        this.byId.get(g.bye)!.mark = g.byeDown ? 'byeLose' : 'bye';
+        if (g === tg && !twoByes) g.byeDown = this.count > 1 ? above === p + 1 : this.target >= g.lo + p + 1;
+        for (const id of g.byes) this.byId.get(id)!.mark = g.byeDown ? 'byeLose' : 'bye';
       }
       for (let i = 0; i < order.length; i += 2) {
         g.pairs.push({ a: order[i], b: order[i + 1], ha: null, hb: null, winner: null, throws: 0 });
@@ -405,7 +440,7 @@ export class RpsGame {
       const l = w === finalePair.a ? finalePair.b : finalePair.a;
       this.setRank(w, g.lo);
       this.setRank(l, g.hi);
-      ev.push({ type: 'verdict', winner: w, loser: l, target: this.target === g.lo ? w : l });
+      ev.push({ type: 'verdict', winner: w, loser: l, target: this.payingSide(g) === 'winner' ? w : l });
     }
   }
 
@@ -434,9 +469,9 @@ export class RpsGame {
         this.byId.get(w)!.record.push('win');
         this.byId.get(l)!.record.push('lose');
       }
-      if (g.bye) {
-        (g.byeDown ? losers : winners).push(g.bye);
-        this.byId.get(g.bye)!.record.push(g.byeDown ? 'byeLose' : 'bye');
+      for (const id of g.byes) {
+        (g.byeDown ? losers : winners).push(id);
+        this.byId.get(id)!.record.push(g.byeDown ? 'byeLose' : 'bye');
       }
       const mid = g.lo + winners.length;
       for (const [lo, hi, members] of [
@@ -449,7 +484,7 @@ export class RpsGame {
           hi,
           members: [...members],
           pairs: [],
-          bye: null,
+          byes: [],
           byeDown: false,
           held: false,
         });

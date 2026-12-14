@@ -1,0 +1,222 @@
+/* 간식 달리기: the alley and what trails the runners. Only transform and opacity move. */
+/* In a pack of over eight the runners are small: they hop, their limbs hold still (an SVG limb repaints each frame) */
+.race-crowd :is(.animate-leg-front, .animate-leg-back, .animate-arm-front, .animate-arm-back) {
+  animation: none;
+}
+.race-layer {
+  position: absolute;
+  left: 0;
+  will-change: transform;
+}
+.race-layer > div {
+  background-repeat: repeat-x;
+}
+.race-road {
+  position: absolute;
+  inset-inline: 0;
+  background: linear-gradient(#7d2f3f, #b04a3c 55%, #c65f43);
+}
+.race-line {
+  position: absolute;
+  inset-inline: 0;
+  background: #ffe9cf;
+  opacity: 0.5;
+}
+.race-apron {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  background: linear-gradient(#35234f, #120c24);
+}
+/* A band across the track (start, finish, the seams of the paving): 1px tall, stretched and leaned per frame */
+.race-cross {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.race-checker {
+  background: repeating-conic-gradient(#1b1330 0 25%, #fff6e2 0 50%) 0 0 / 50% var(--check);
+}
+/* Legs of the finish gate: candy stripes */
+.race-leg {
+  position: absolute;
+  border-radius: 99px;
+  background: repeating-linear-gradient(-32deg, #fff6e2 0 14px, #e5484d 14px 28px);
+  box-shadow: inset -4px 0 0 rgba(0, 0, 0, 0.22);
+}
+/* The deciding moment: all but the finish goes dark */
+.race-spot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.5s;
+  background: radial-gradient(ellipse 46% 62% at 62% 62%, rgba(8, 4, 22, 0.46) 30%, rgba(8, 4, 22, 0.86) 100%);
+}
+.race-spot[data-on] {
+  opacity: 1;
+}
+
+.race-cheer {
+  animation: race-cheer 0.5s infinite ease-in-out;
+}
+.race-cheer-late {
+  animation-delay: -0.22s;
+  animation-duration: 0.44s;
+}
+@keyframes race-cheer {
+  50% {
+    transform: translateY(7%);
+  }
+}
+
+.race-runner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+.race-lean {
+  transform-origin: 50% 90%;
+  transition: transform 0.25s;
+}
+/* Three puffs in one element, so a pack of 12 stays cheap */
+.race-dust {
+  position: absolute;
+  background:
+    radial-gradient(circle closest-side, rgba(255, 220, 180, 0.9) 90%, transparent) 100% 100% / 42% 64% no-repeat,
+    radial-gradient(circle closest-side, rgba(255, 220, 180, 0.7) 90%, transparent) 45% 60% / 52% 80% no-repeat,
+    radial-gradient(circle closest-side, rgba(255, 220, 180, 0.5) 90%, transparent) 0 20% / 36% 56% no-repeat;
+  transform-origin: 100% 100%;
+  opacity: 0;
+  animation: race-dust 0.5s infinite linear;
+}
+@keyframes race-dust {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-45%, -18%) scale(1.25);
+  }
+}
+.race-flame {
+  position: absolute;
+  transform-origin: 100% 60%;
+  animation: race-flame 0.19s infinite alternate ease-in-out;
+}
+@keyframes race-flame {
+  from {
+    transform: scale(0.86, 1.06);
+  }
+  to {
+    transform: scale(1.12, 0.92);
+  }
+}
+.race-dash {
+  position: absolute;
+  background:
+    linear-gradient(90deg, transparent, #fff3cf) 0 0 / 80% 5% no-repeat,
+    linear-gradient(90deg, transparent, #fff3cf) 100% 48% / 74% 4% no-repeat,
+    linear-gradient(90deg, transparent, #fff3cf) 30% 100% / 60% 5% no-repeat;
+  animation: race-dash 0.28s infinite linear;
+}
+@keyframes race-dash {
+  from {
+    opacity: 0.95;
+    transform: translateX(20%);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-70%);
+  }
+}
+
+/* Name tag beside its runner, on the runner's own lane */
+.race-tag {
+  position: absolute;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  padding-right: 0.5em;
+  border-radius: 99px;
+  background: rgba(12, 8, 28, 0.86);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.35;
+  font-weight: 900;
+  white-space: nowrap;
+  transition: background-color 0.2s;
+}
+.race-tag > b {
+  display: grid;
+  place-items: center;
+  min-width: 1.45em;
+  height: 1.45em;
+  padding-inline: 0.25em;
+  border-radius: 99px;
+  background: #4a3f6b;
+  font-variant-numeric: tabular-nums;
+}
+.race-tag > b[data-rank='1'] {
+  background: #fbbf24;
+  color: #2a1a04;
+}
+.race-tag > b[data-rank='2'] {
+  background: #d5dbe6;
+  color: #1e2436;
+}
+.race-tag > b[data-rank='3'] {
+  background: #c9793a;
+}
+.race-tag[data-tone='pay'] {
+  background: #e11d48;
+}
+.race-tag[data-tone='pay'] > b {
+  background: #fff;
+  color: #be123c;
+}
+.race-tag[data-tone='duel'] {
+  background: #fff;
+  color: #1b1330;
+}
+@media (min-width: 1024px) {
+  .race-tag {
+    font-size: calc(var(--su) * 20);
+  }
+  .race-tag[data-tight] {
+    font-size: calc(var(--su) * 17);
+  }
+}
+
+.race-course {
+  position: absolute;
+  z-index: 20;
+  border-radius: 99px;
+  background: rgba(12, 8, 28, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+.race-dot {
+  position: absolute;
+  left: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-cheer,
+  .race-flame,
+  .race-dash,
+  .race-dust {
+    animation: none;
+  }
+  .race-dust {
+    opacity: 0.3;
+  }
+}

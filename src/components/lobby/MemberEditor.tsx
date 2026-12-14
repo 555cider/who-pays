@@ -14,6 +14,9 @@ import {
   defaultMemberName,
 } from '../../data/roster';
 import { CharacterSprite } from '../character/MemberCharacter';
+import { isTv } from '../../utils/tv';
+import { leaveFieldVertically } from '../../utils/fieldExit';
+import { useBackLayer } from '../../hooks/useBackLayer';
 
 interface MemberEditorProps {
   /** Member being edited; for a new member, a draft with a fresh id. */
@@ -38,6 +41,18 @@ export const MemberEditor: React.FC<MemberEditorProps> = ({ member, isNew, other
   const nameId = useId();
   const phraseId = useId();
   const pressedBackdrop = useRef(false);
+  const charactersRef = useRef<HTMLDivElement>(null);
+  // A new member starts in the name field. On TV (no typing wanted, an unnamed member takes the character's name) it
+  // starts on 추가, so adding one more is OK twice. Editing starts on the chosen character, which arrows work from.
+  const focusName = isNew && !isTv;
+  const submitRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusName) return;
+    if (isNew) submitRef.current?.focus();
+    else charactersRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, [focusName, isNew]);
+  // Back (browser, phone, TV remote) closes the editor without saving, like Esc
+  useBackLayer(true, onClose);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -139,9 +154,10 @@ export const MemberEditor: React.FC<MemberEditorProps> = ({ member, isNew, other
             <input
               id={nameId}
               type="text"
+              onKeyDown={leaveFieldVertically}
               value={name}
               maxLength={NAME_MAX}
-              autoFocus={isNew}
+              autoFocus={focusName}
               placeholder={fallbackName || '예: 김인턴'}
               aria-invalid={showNameError && !trimmed}
               onChange={(e) => {
@@ -164,7 +180,12 @@ export const MemberEditor: React.FC<MemberEditorProps> = ({ member, isNew, other
           {/* Character */}
           <fieldset>
             <legend className="block text-xs font-bold text-slate-700 mb-1.5">캐릭터</legend>
-            <div role="radiogroup" aria-label="캐릭터" className="grid grid-cols-6 sm:grid-cols-8 gap-1.5">
+            <div
+              ref={charactersRef}
+              role="radiogroup"
+              aria-label="캐릭터"
+              className="grid grid-cols-6 sm:grid-cols-8 gap-1.5"
+            >
               {CHARACTERS.map((ch) => {
                 const on = ch.id === character;
                 return (
@@ -259,6 +280,7 @@ export const MemberEditor: React.FC<MemberEditorProps> = ({ member, isNew, other
             <input
               id={phraseId}
               type="text"
+              onKeyDown={leaveFieldVertically}
               value={catchphrase}
               maxLength={CATCHPHRASE_MAX}
               placeholder="예: 이게 실력이지"
@@ -292,6 +314,7 @@ export const MemberEditor: React.FC<MemberEditorProps> = ({ member, isNew, other
               취소
             </button>
             <button
+              ref={submitRef}
               type="submit"
               className="px-5 py-2 text-xs font-extrabold bg-slate-900 hover:bg-slate-800 text-white rounded-xl shadow-xs cursor-pointer"
             >

@@ -21,6 +21,7 @@ import confetti from 'canvas-confetti';
 import { prefersReducedMotion } from '../../utils/motion';
 import { rand } from '../../utils/random';
 import { BoardFrame, ResultButton, TeamList, TurnCard, UndoButton, WinCard, playerOf } from '../shared/BoardFrame';
+import { focusForKeys, keyHome } from '../shared/keyNav';
 import { TEAM_FILL } from '../shared/teamColor';
 import type { BoardResult, BoardViewProps, Team } from '../types';
 import { getBoardGame } from '../registry';
@@ -439,9 +440,10 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
   }, [busy, doMove, game.phase, moves, paused]);
 
   const onTarget = (t: Target) => {
-    // several stacks reach the same spot: ask which (a waiting piece through a button)
+    // several stacks reach the same spot: ask which (a waiting piece through a button); the same spot again drops the
+    // question (a remote has no Escape)
     if (t.moves.length === 1) doMove(t.moves[0]);
-    else setAsking(t);
+    else setAsking((a) => (a?.to === t.to ? null : t));
   };
   const onStack = (station: number) => {
     if (asking) {
@@ -456,6 +458,18 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
   };
 
   const choices = useMemo(() => throwChoices(game), [game]);
+
+  // Several stacks reach the spot pressed: a player on keys goes to the first stack that can go (`data-key-ask`)
+  useEffect(() => {
+    if (asking) focusForKeys(document.querySelector('.board-frame [data-key-ask]'));
+  }, [asking]);
+
+  // A player on keys whose control went away with the throw or the move (윷 던지기, a landing spot) lands on what the
+  // turn needs next: 윷 던지기 on a new throw, a landing spot when a result is to be used (`data-key-home`)
+  const settled = busy ? null : `${game.phase}:${game.throwCount}:${game.log.length}:${game.pending.length}`;
+  useEffect(() => {
+    if (settled !== null && !paused) focusForKeys(keyHome(), true);
+  }, [settled, paused]);
 
   // keyboard: Space throws (number keys 1-7 report a hand throw), Escape clears a focus or a question
   useEffect(() => {
@@ -610,6 +624,8 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
                   key={i}
                   type="button"
                   disabled={game.phase !== 'move' || !ok || busy}
+                  // → from the board's right edge lands on the chosen result
+                  data-key-panel={on || undefined}
                   onClick={() => {
                     setSel(i);
                     setFocus(null);
@@ -666,9 +682,11 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
                   key={r}
                   type="button"
                   onClick={() => doHandThrow(r)}
-                  disabled={busy}
+                  // aria-disabled, not disabled: the pressed result keeps a remote's focus while it plays out
+                  aria-disabled={busy}
+                  data-key-home={i === 0 || undefined}
                   title={`${RESULT_LABEL[r]} · ${stepsText(r)} (${i + 1})`}
-                  className={`flex-1 min-w-0 rounded-2xl border-2 flex flex-col items-center justify-center leading-none cursor-pointer shadow active:translate-y-px disabled:opacity-60 disabled:cursor-default ${
+                  className={`flex-1 min-w-0 rounded-2xl border-2 flex flex-col items-center justify-center leading-none cursor-pointer shadow active:translate-y-px aria-disabled:opacity-60 aria-disabled:cursor-default ${
                     nak
                       ? 'bg-white border-rose-600 text-rose-700 hover:bg-rose-50'
                       : extra
@@ -692,9 +710,11 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
           <button
             type="button"
             onClick={doThrow}
-            disabled={busy}
+            // aria-disabled, not disabled: 윷 던지기 keeps a remote's focus while the sticks roll (Enter throws)
+            aria-disabled={busy}
+            data-key-home
             title={extra ? '한 번 더 던지기 (Space)' : '윷 던지기 (Space)'}
-            className={`mt-2 lg:mt-3 w-full h-14 lg:h-16 rounded-2xl text-white text-2xl font-black flex items-center justify-center gap-2 shadow cursor-pointer disabled:opacity-60 disabled:cursor-default ${
+            className={`mt-2 lg:mt-3 w-full h-14 lg:h-16 rounded-2xl text-white text-2xl font-black flex items-center justify-center gap-2 shadow cursor-pointer aria-disabled:opacity-60 aria-disabled:cursor-default ${
               extra ? 'hover:brightness-110' : 'bg-slate-900 hover:bg-slate-700'
             }`}
             style={extra ? { background: tc.fill } : undefined}
@@ -734,6 +754,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
               <button
                 type="button"
                 onClick={() => doMove(asking.moves.find((m) => m.from === HOME)!)}
+                data-key-ask
                 title="출발 대기 중인 말을 새로 올림"
                 className="ml-1 h-10 px-3 rounded-xl text-white text-sm font-black flex items-center gap-1 shrink-0 cursor-pointer hover:brightness-110"
                 style={{ background: tc.fill }}
@@ -761,7 +782,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
   );
 
   const board = (
-    <div className="w-full flex flex-col gap-2">
+    <div className="w-full flex flex-col gap-2" data-key-wait={(busy && game.phase !== 'done') || undefined}>
       <div className="h-11 sm:h-13">
         {caption ? (
           <div

@@ -1,185 +1,45 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Check, Crown, Hand, HandCoins, Skull, Sparkles, Ticket, X, Zap } from 'lucide-react';
+import { Crown, HandCoins, Skull, Sparkles, Ticket, Zap } from 'lucide-react';
 import { GameViewProps } from '../../types';
 import { MemberCharacter } from '../../components/character/MemberCharacter';
+import type { Mood } from '../../data/roster';
 import { sound } from '../../utils/sound';
 import { prefersReducedMotion } from '../../utils/motion';
 import { DangerPill, GameShell, useCountdown, useTimers } from '../shared/GameShell';
-import { useElementWidth, useFastToggle, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
+import { StageBoard, StageCall, StageCard, StageLayout, type StageRow, type StageTone } from '../stage/Stage';
+import { useElementSize, useFastToggle, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
 import { Cup, CupKind, CupsEvent, CupsGame, CupsPhase } from './engine';
 import { meta } from './meta';
 import { cupsSfx } from './sfx';
-import { emojiOf } from '../../data/roster';
+import { groupWord } from '../../data/betItems';
+import { CUP_ASPECT, finalSpots, homeSpots, isTall, pickerSize, stallLayout, type Spot } from './layout';
+import { Beam, Burst, contentOf, Counter, CupShell, CupsDefs, UnderCup } from './props';
+import './cups.css';
 
 /** 자동 진행: the screen picks for the player after this many seconds (shorter on a crowded table) */
 function autoDelay(g: CupsGame) {
   return g.final ? 1.2 : g.cups.length >= 5 ? 0.4 : 0.6;
 }
-/** Cup width bounds (px) */
-const CUP_MAX = 120;
-const FINAL_CUP_MAX = 150;
-const CUP_MIN = 44;
-/** Player colors of the final duel (first picker, the other) */
+/** Name tag colors of the finalists, in pick order (two for the duel, up to four with several winners) */
 const DUEL = [
-  { ring: 'ring-amber-400', chip: 'bg-amber-400 text-amber-950', text: 'text-amber-300' },
-  { ring: 'ring-sky-400', chip: 'bg-sky-400 text-sky-950', text: 'text-sky-300' },
+  'bg-amber-400 text-amber-950',
+  'bg-sky-400 text-sky-950',
+  'bg-violet-400 text-violet-950',
+  'bg-teal-400 text-teal-950',
 ] as const;
-
-/** Upside-down paper cup (shell-game style) */
-const CupShell: React.FC = () => (
-  <svg viewBox="0 0 100 110" className="w-full h-full drop-shadow-[0_4px_3px_rgba(120,53,15,0.25)]" aria-hidden>
-    <defs>
-      <linearGradient id="cups-shell" x1="0" x2="1" y1="0" y2="0">
-        <stop offset="0" stopColor="#be123c" />
-        <stop offset="0.42" stopColor="#fb7185" />
-        <stop offset="1" stopColor="#9f1239" />
-      </linearGradient>
-    </defs>
-    <path d="M26 6 H74 L92 100 H8 Z" fill="url(#cups-shell)" />
-    <path d="M22.2 26 H77.8 L80.5 40 H19.5 Z" fill="#fff" opacity="0.92" />
-    <path d="M18.6 46 H81.4 L82.5 52 H17.5 Z" fill="#fff" opacity="0.6" />
-    <ellipse cx="50" cy="6" rx="24" ry="4" fill="#881337" />
-    <rect x="4" y="97" width="92" height="9" rx="4.5" fill="#ffe4e6" stroke="#fda4af" strokeWidth="1.5" />
-    <text
-      x="50"
-      y="84"
-      textAnchor="middle"
-      fontSize="30"
-      fontWeight="900"
-      fill="#fff"
-      opacity="0.9"
-      style={{ fontFamily: 'inherit' }}
-    >
-      ?
-    </text>
-  </svg>
-);
-
-type Content = 'gross' | 'gold' | 'water' | 'empty';
-
-/** What sits under a lifted cup */
-function contentOf(special: boolean, kind: CupKind): Content {
-  if (special) return kind === 'out' ? 'gross' : 'gold';
-  return kind === 'out' ? 'water' : 'empty';
-}
-
-const Glass: React.FC = () => (
-  <path d="M26 14 H74 L67 78 H33 Z" fill="none" stroke="#94a3b8" strokeWidth="3" strokeLinejoin="round" />
-);
-
-const UnderCup: React.FC<{ content: Content }> = ({ content }) => {
-  if (content === 'gold') {
-    return (
-      <svg viewBox="0 0 100 80" className="w-full h-full overflow-visible" aria-hidden>
-        <defs>
-          <linearGradient id="cups-gold" x1="0" x2="1" y1="0" y2="1">
-            <stop offset="0" stopColor="#fde68a" />
-            <stop offset="0.5" stopColor="#f59e0b" />
-            <stop offset="1" stopColor="#b45309" />
-          </linearGradient>
-        </defs>
-        <circle cx="50" cy="40" r="38" fill="#fef3c7" opacity="0.7" />
-        <path d="M28 10 H72 Q72 40 50 46 Q28 40 28 10 Z" fill="url(#cups-gold)" stroke="#92400e" strokeWidth="2" />
-        <path d="M28 16 Q14 16 18 28 Q22 36 32 36" fill="none" stroke="#d97706" strokeWidth="4" />
-        <path d="M72 16 Q86 16 82 28 Q78 36 68 36" fill="none" stroke="#d97706" strokeWidth="4" />
-        <rect x="45" y="46" width="10" height="14" fill="#d97706" />
-        <rect x="34" y="60" width="32" height="10" rx="3" fill="url(#cups-gold)" stroke="#92400e" strokeWidth="2" />
-        <path d="M50 18 l3 6 6 1 -4.5 4 1 6 -5.5 -3 -5.5 3 1 -6 -4.5 -4 6 -1 Z" fill="#fff" opacity="0.9" />
-        <path
-          d="M14 8 l2 5 5 2 -5 2 -2 5 -2 -5 -5 -2 5 -2 Z M86 4 l1.5 4 4 1.5 -4 1.5 -1.5 4 -1.5 -4 -4 -1.5 4 -1.5 Z"
-          fill="#facc15"
-        />
-      </svg>
-    );
-  }
-  const gross = content === 'gross';
-  return (
-    <svg viewBox="0 0 100 80" className="w-full h-full" aria-hidden>
-      <defs>
-        <linearGradient id={`cups-${content}`} x1="0" x2="0" y1="0" y2="1">
-          {gross ? (
-            <>
-              <stop offset="0" stopColor="#84cc16" />
-              <stop offset="0.5" stopColor="#4d7c0f" />
-              <stop offset="1" stopColor="#713f12" />
-            </>
-          ) : (
-            <>
-              <stop offset="0" stopColor="#bae6fd" />
-              <stop offset="1" stopColor="#38bdf8" />
-            </>
-          )}
-        </linearGradient>
-      </defs>
-      {content !== 'empty' && <path d="M30 26 H70 L66 76 H34 Z" fill={`url(#cups-${content})`} />}
-      {gross ? (
-        <>
-          <circle cx="44" cy="40" r="3.5" fill="#d9f99d" opacity="0.8" />
-          <circle cx="56" cy="52" r="2.5" fill="#d9f99d" opacity="0.7" />
-          <circle cx="48" cy="64" r="2" fill="#d9f99d" opacity="0.6" />
-          <path
-            d="M40 22 q4 -8 0 -14 M52 20 q4 -8 0 -14 M62 22 q4 -8 0 -14"
-            stroke="#65a30d"
-            strokeWidth="3"
-            fill="none"
-            strokeLinecap="round"
-            opacity="0.75"
-          />
-        </>
-      ) : content === 'water' ? (
-        <path d="M38 34 L40 66" stroke="#fff" strokeWidth="3" strokeLinecap="round" opacity="0.7" />
-      ) : (
-        <path d="M36 24 L39 70" stroke="#cbd5e1" strokeWidth="2.5" strokeLinecap="round" opacity="0.8" />
-      )}
-      <Glass />
-    </svg>
-  );
-};
-
-/** Countdown ring of a turn (stroke offset driven from the frame loop) */
-const TurnRing: React.FC<{
-  ringRef: React.RefObject<SVGCircleElement | null>;
-  secs: number;
-  auto: boolean;
-  dark?: boolean;
-  big?: boolean;
-}> = ({ ringRef, secs, auto, dark, big }) => (
-  <div
-    className={`relative shrink-0 ${big ? 'w-14 h-14 sm:w-20 sm:h-20' : 'w-12 h-12 sm:w-16 sm:h-16'}`}
-    role="timer"
-    aria-label={auto ? '자동 선택 중' : `자동 선택까지 ${secs}초`}
-  >
-    <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90" aria-hidden>
-      <circle cx="18" cy="18" r={15.9155} fill="none" stroke={dark ? '#334155' : '#fde68a'} strokeWidth="3.5" />
-      <circle
-        ref={ringRef}
-        cx="18"
-        cy="18"
-        r={15.9155}
-        fill="none"
-        stroke={secs <= 1 ? '#e11d48' : '#f59e0b'}
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        strokeDasharray="100"
-        strokeDashoffset="0"
-      />
-    </svg>
-    <span
-      className={`absolute inset-0 flex items-center justify-center font-black tabular-nums text-base sm:text-xl ${
-        secs <= 1 ? 'text-rose-500' : dark ? 'text-white' : 'text-slate-800'
-      }`}
-    >
-      {auto ? <Zap className="w-4 h-4 sm:w-5 sm:h-5" /> : secs}
-    </span>
-  </div>
-);
+/** 두 잔, 세 잔 … (the final round's cups) */
+const CUP_COUNT = ['', '한', '두', '세', '네', '다섯', '여섯'];
+const cupsWord = (m: number) => `${CUP_COUNT[m] ?? m} 잔`;
+/** The sprite's own box (MemberCharacter `lg`), scaled to the size on the stall */
+const SPRITE = 80;
+/** From the final's reveal to the call of who pays (ms) */
+const CALL_DELAY = 900;
 
 interface Snap {
   round: number;
   phase: CupsPhase | 'ready';
   order: string[];
-  waiting: string[];
   turnNo: number;
   current: string;
   cups: Cup[];
@@ -193,10 +53,11 @@ interface Snap {
   missed: string[];
   lastReveal?: { player: string; cup: number; special: boolean };
   forced: boolean;
-  last: string;
+  /** Players left at the end (the paying band) */
+  lasts: string[];
 }
 
-export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, onFinish, onCancel }) => {
+export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, targetCount, onFinish, onCancel }) => {
   const { count, started } = useCountdown();
   const later = useTimers();
   const { fast, fastRef, toggleFast } = useFastToggle();
@@ -209,15 +70,18 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
 
   const n = participants.length;
   const gameRef = useRef<CupsGame | null>(null);
-  if (!gameRef.current) gameRef.current = new CupsGame(participants, targetRank);
+  if (!gameRef.current) gameRef.current = new CupsGame(participants, targetRank, undefined, targetCount);
   const game = gameRef.current;
   const target = game.targetRank;
+  /** 당첨 인원: the final round has one more player and cup than this */
+  const band = game.targetCount;
+  /** The paying ranks: "6등" for one (as before), "꼴등 2명" for several */
+  const bandLabel = band > 1 ? groupWord(target, band, n) : `${target}등`;
 
   const [snap, setSnap] = useState<Snap>(() => ({
     round: game.round,
     phase: 'ready',
     order: [...game.order],
-    waiting: [...game.waiting],
     turnNo: 0,
     current: '',
     cups: game.cups.map((c) => ({ ...c })),
@@ -228,20 +92,29 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
     exits: {},
     missed: [],
     forced: false,
-    last: '',
+    lasts: [],
   }));
   const [secs, setSecs] = useState(0);
   const [elapsed, setElapsed] = useState(0);
-  const [lockedId, setLockedId] = useState('');
+  const [lockedIds, setLockedIds] = useState<string[]>([]);
+  /** The payer's card is up */
+  const [calledOut, setCalledOut] = useState(false);
   const [live, setLive] = useState('');
 
   const areaRef = useRef<HTMLDivElement>(null);
   const shakeRef = useRef<HTMLDivElement>(null);
   const flashRef = useRef<HTMLDivElement>(null);
-  const ringRef = useRef<SVGCircleElement>(null);
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   const cellRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const moverRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const areaW = useElementWidth(areaRef, 640);
+  const moverRefs = useRef<(HTMLElement | null)[]>([]);
+  const glowRefs = useRef<(HTMLElement | null)[]>([]);
+  const { w, h } = useElementSize(areaRef, { w: 868, h: 600 });
+  const lay = useMemo(
+    () => stallLayout(w, h, snap.cups.length, snap.final && n > 1),
+    [w, h, snap.cups.length, snap.final, n],
+  );
+  const { cupW, cupH } = lay;
 
   const rankLabel = (r: number) => (r === n && n > 1 ? `꼴등(${r}등)` : `${r}등`);
 
@@ -269,7 +142,6 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
       round: game.round,
       phase: game.phase,
       order: [...game.order],
-      waiting: [...game.waiting],
       turnNo: game.turnNo,
       current: game.currentPlayer,
       cups: game.cups.map((c) => ({ ...c })),
@@ -294,13 +166,20 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
     }
   };
 
+  /** Confetti flies out of the cup that player opened */
+  const burstOrigin = (id: string) => {
+    const box = cellRefs.current[game.cups.findIndex((c) => c.openedBy === id)]?.getBoundingClientRect();
+    if (!box) return { y: 0.55 };
+    return { x: (box.left + box.width / 2) / window.innerWidth, y: (box.top + box.height / 2) / window.innerHeight };
+  };
+
   const handle = (e: CupsEvent) => {
     if (e.type === 'round') {
       loop.lastSwap = -1;
       if (e.final) sound.playDangerSwap();
       setLive(
         e.final
-          ? `마지막 두 잔, ${e.kind === 'safe' ? `황금 컵을 찾으면 ${e.rank}등 통과` : `꽝을 고르면 ${e.rank}등`}`
+          ? `마지막 ${cupsWord(e.cups)}, ${e.kind === 'safe' ? `황금 컵을 찾으면 ${e.rank}등 통과` : `꽝을 고르면 ${e.rank}등`}`
           : `${e.round}라운드, ${e.kind === 'safe' ? `통과 컵을 찾으면 ${e.rank}등 통과` : `꽝을 고르면 ${e.rank}등 탈락`}`,
       );
       sync({ missed: [], lastReveal: undefined, forced: false });
@@ -310,11 +189,11 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
       sync({ forced: false });
     } else if (e.type === 'pick') {
       if (game.final) {
-        // both duel cups come out in one update; start the drumroll once
+        // the last finalist's cup comes with the last pick; start the drumroll once
         if (e.forced) {
           loop.stopDrum();
           loop.stopDrum = sound.playDrumroll(game.phaseLength / (fastRef.current ? 2 : 1));
-          setLive('두 잔을 동시에 엽니다');
+          setLive(`${cupsWord(game.cups.length)}을 동시에 엽니다`);
         } else cupsSfx.pop();
       } else cupsSfx.pop();
       sync({ forced: e.forced && !game.final });
@@ -347,17 +226,20 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
     } else if (e.type === 'exit') {
       loop.stopDrum();
       const exits: Snap['exits'] = { [e.player]: { rank: e.rank, kind: e.kind } };
-      if (game.last) {
-        exits[game.last] = { rank: game.targetRank, kind: 'last' };
-        setLockedId(game.last);
-        later(() => sound.playBusted(), 900);
+      const lasts = game.lasts;
+      if (lasts.length) {
+        lasts.forEach((id, i) => (exits[id] = { rank: game.targetRank + i, kind: 'last' }));
+        setLockedIds(lasts);
+        later(() => {
+          sound.playBusted();
+          setCalledOut(true);
+        }, CALL_DELAY);
       }
+      const decidedLine = lasts.length ? `, ${lasts.map(nameOf).join(', ')} ${bandLabel} 당첨` : '';
       setLive(
         e.kind === 'safe'
-          ? `${nameOf(e.player)} ${e.rank}등 통과` +
-              (game.last ? `, ${nameOf(game.last)} ${game.targetRank}등 당첨` : '')
-          : `${nameOf(e.player)} 꽝, ${e.rank}등 탈락` +
-              (game.last ? `, ${nameOf(game.last)} ${game.targetRank}등 당첨` : ''),
+          ? `${nameOf(e.player)} ${e.rank}등 통과${decidedLine}`
+          : `${nameOf(e.player)} 꽝, ${e.rank}등 탈락${decidedLine}`,
       );
       if (e.kind === 'safe') {
         later(() => {
@@ -366,7 +248,7 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
               disableForReducedMotion: true,
               particleCount: game.final ? 120 : 40,
               spread: 70,
-              origin: { y: 0.55 },
+              origin: burstOrigin(e.player),
               colors: ['#facc15', '#f59e0b', '#fde68a', '#ffffff'],
             });
           } catch {
@@ -379,46 +261,57 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
         phase: game.phase,
         alive: game.alive.length,
         exits: { ...s.exits, ...exits },
-        last: game.last,
+        lasts,
       }));
     } else if (e.type === 'finish') {
       loop.done = true;
       loop.stopDrum();
-      if (e.last) {
-        setLockedId(e.last);
+      if (e.lasts.length) {
+        setLockedIds(e.lasts);
+        if (n === 1) setCalledOut(true);
+        const lastExits = Object.fromEntries(e.lasts.map((id, i) => [id, { rank: e.rank + i, kind: 'last' as const }]));
         setSnap((s) => ({
           ...s,
           phase: 'done',
           current: '',
-          last: e.last,
-          exits: { ...s.exits, [e.last]: { rank: e.rank, kind: 'last' } },
+          lasts: e.lasts,
+          exits: { ...s.exits, ...lastExits },
         }));
       } else setSnap((s) => ({ ...s, phase: 'done', current: '' }));
       later(() => onFinishRef.current(game.results()), n > 1 ? 1600 : 2200);
     }
   };
 
-  /** Shuffle swaps, and the trembling duel cups during the drumroll */
-  const drawMovers = () => {
+  /** Shuffle swaps, and the trembling final cups during the drumroll */
+  const drawMovers = (ts: number) => {
     const movers = moverRefs.current;
-    const reset = (m: HTMLDivElement) => {
+    const reset = (m: HTMLElement) => {
       if (m.style.transform) {
         m.style.transform = '';
         m.style.zIndex = '';
       }
     };
+    const scene = sceneRef.current;
+    if (scene && !reducedMotion) {
+      // in over the drumroll, held while the cups are up
+      const inFinal = game.final && n > 1;
+      const p = !inFinal ? 0 : game.phase === 'lift' ? game.phaseT : game.lasts.length ? 1 : 0;
+      const zoom = p ? `scale(${1 + 0.09 * p * p})` : '';
+      if (scene.style.transform !== zoom) scene.style.transform = zoom;
+    }
     if (game.phase === 'lift' && game.final && startedRef.current && !reducedMotion) {
       const p = game.phaseT;
-      const amp = 1 + p * p * 5;
-      const t = performance.now() / 1000;
+      const amp = (1 + p * p * 5) * (h / 600);
+      const t = ts / 1000;
       movers.forEach((m, i) => {
         if (!m) return;
-        if (i !== game.activeCup && i !== game.pairCup) return reset(m);
         const ph = i * 1.7;
         const dx = Math.sin(t * 38 + ph) * amp;
         const rot = Math.sin(t * 31 + ph) * amp * 0.6;
-        const up = -p * p * 14;
-        m.style.transform = `translate(${dx}px, ${up}px) rotate(${rot}deg)`;
+        const up = -p * p * 14 * (h / 600);
+        const glow = glowRefs.current[i];
+        if (glow) glow.style.opacity = String(p * (0.75 + 0.25 * Math.sin(t * 20 + ph)));
+        m.style.transform = `translate3d(${dx}px, ${up}px, 0) rotate(${rot}deg)`;
       });
       return;
     }
@@ -445,10 +338,14 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
       const to = i === a ? cb : ca;
       const dx = to.offsetLeft - from.offsetLeft;
       const dy = to.offsetTop - from.offsetTop;
+      // one cup sweeps past in front, the other behind it, both leaning into the move
+      const front = i === a;
       const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-      const arc = Math.sin(Math.PI * u) * from.offsetWidth * 0.28 * (i === a ? -1 : 0.5);
-      m.style.transform = `translate(${dx * e}px, ${dy * e + arc}px)`;
-      m.style.zIndex = i === a ? '3' : '2';
+      const s = Math.sin(Math.PI * u);
+      const arc = s * from.offsetHeight * (front ? 0.2 : -0.22);
+      const lean = Math.sign(dx) * s * 13;
+      m.style.transform = `translate3d(${dx * e}px, ${dy * e + arc}px, 0) rotate(${lean}deg) scale(${1 + s * (front ? 0.14 : -0.14)})`;
+      m.style.zIndex = front ? '3' : '-1';
     });
   };
 
@@ -461,8 +358,7 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
       if (game.phase === 'turn') {
         const limit = autoRef.current ? autoDelay(game) : game.turnTime;
         const share = Math.max(0, 1 - game.turnElapsed / limit);
-        const ring = ringRef.current;
-        if (ring) ring.style.strokeDashoffset = String((1 - share) * 100);
+        if (barRef.current) barRef.current.style.transform = `scaleX(${share})`;
         const sec = Math.ceil(Math.max(0, limit - game.turnElapsed));
         if (sec !== loop.lastSec) {
           loop.lastSec = sec;
@@ -475,7 +371,7 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
         setElapsed(game.elapsed);
       }
     }
-    drawMovers();
+    drawMovers(ts);
   }, true);
 
   // ---- input ----
@@ -484,21 +380,43 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
     game.pick(game.currentPlayer, i);
   };
 
+  // Left / right step over the opened cups; past the last open cup the key is left alone, so it (and up / down) moves
+  // on to the HUD buttons (the TV's spatial navigation, Tab on a keyboard)
   const onGridKey = (ev: React.KeyboardEvent<HTMLDivElement>) => {
-    const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+    const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
     if (!keys.includes(ev.key)) return;
     const cells = cellRefs.current;
     const open = snap.cups.filter((c) => !c.opened).map((c) => c.index);
-    if (!open.length) return;
-    ev.preventDefault();
     const at = cells.findIndex((c) => c === document.activeElement);
-    let next: number;
+    let next: number | undefined;
     if (ev.key === 'Home') next = open[0];
     else if (ev.key === 'End') next = open[open.length - 1];
-    else if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') next = open.find((i) => i > at) ?? open[0];
-    else next = [...open].reverse().find((i) => i < at) ?? open[open.length - 1];
+    else if (ev.key === 'ArrowRight') next = open.find((i) => i > at);
+    else next = [...open].reverse().find((i) => i < at);
+    if (next === undefined) return;
+    ev.preventDefault();
     cells[next]?.focus();
   };
+
+  // The remote's focus goes to the cups when a turn comes, unless the players took it to another control (2배속,
+  // 경기 중단) or a dialog; it never stays on a cup that went away (fewer cups each round)
+  const gridRef = useRef<HTMLDivElement>(null);
+  const pickable = started && snap.phase === 'turn' && !snap.forced;
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const now = document.activeElement as HTMLElement | null;
+    const lost = !now || now === document.body;
+    const inGrid = !!now && grid.contains(now);
+    const elsewhere =
+      !lost && !inGrid && (now.matches('button, a[href], input, select, textarea') || !!now.closest('[role="dialog"]'));
+    if (elsewhere) return;
+    const cells = cellRefs.current;
+    const open = snap.cups.filter((c) => !c.opened).map((c) => c.index);
+    const onOpenCup = inGrid && open.some((i) => cells[i] === now);
+    if (pickable ? onOpenCup : !lost) return;
+    cells[open[0] ?? 0]?.focus({ preventScroll: true });
+  }, [pickable, snap.turnNo, snap.round, snap.cups]);
 
   // ---- derived UI ----
   const pOf = (id: string) => byId.get(id);
@@ -506,102 +424,124 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
   const roundsLeft = Math.max(0, game.totalRounds - decided);
   const reveal = snap.lastReveal;
   const found = !!reveal?.special;
-  const picking = snap.phase === 'turn' || snap.phase === 'lift' || (snap.phase === 'reveal' && !found);
+  const showing = snap.phase === 'reveal' || snap.phase === 'done';
   const isSafe = snap.kind === 'safe';
   const finalOn = started && snap.final && n >= 2;
+  const locked = lockedIds.length > 0;
 
   let danger: React.ReactNode = null;
-  if (lockedId) {
-    danger = <DangerPill locked label={`${target}등 당첨:`} name={nameOf(lockedId)} />;
+  if (locked) {
+    danger = <DangerPill locked label={`${bandLabel} 당첨:`} name={lockedIds.map(nameOf).join(', ')} />;
   } else if (finalOn) {
     danger = (
-      <DangerPill locked={false} pulse label={`${target}등 결정전:`} name={snap.order.map(nameOf).join(' vs ')} />
+      <DangerPill
+        locked={false}
+        pulse
+        label={band > 1 ? `마지막 ${snap.order.length}명 중` : `${bandLabel} 결정전:`}
+        name={band > 1 ? `${band}명 당첨` : snap.order.map(nameOf).join(' vs ')}
+      />
     );
   } else if (n > 1 && roundsLeft > 0) {
     danger = (
-      <div className="px-3 py-1 rounded-full text-xs font-bold border bg-rose-50 text-rose-800 border-rose-200 whitespace-nowrap">
-        {target}등 결정까지 <span className="font-black tabular-nums">{roundsLeft}</span>판
+      <div className="stage-chip">
+        {bandLabel} 결정까지 {roundsLeft}판
       </div>
     );
   }
 
-  // cups geometry: one row (at most MAX_CUPS cups)
   const m = snap.cups.length;
-  const narrow = areaW < 520;
-  const tablePad = narrow ? 16 : 40;
-  const duelSide = finalOn && !narrow ? 340 : 0; // two player cards beside the duel cups
-  const gridW = Math.max(120, areaW - tablePad - duelSide);
-  const cols = Math.max(1, m);
-  const gap = narrow ? 6 : finalOn ? 28 : 16;
-  const cupMax = finalOn ? (narrow ? CUP_MAX : FINAL_CUP_MAX) : CUP_MAX;
-  const cupW = Math.max(CUP_MIN, Math.min(cupMax, Math.floor((gridW - gap * (cols - 1)) / cols)));
-  const shellH = Math.round(cupW * 1.1);
-  const liftH = Math.round(cupW * 0.6);
-
   const cur = snap.current;
-  const curP = pOf(cur);
-  const lastP = pOf(snap.last);
+  const inTurn = started && snap.phase === 'turn';
+  /** At the counter's middle: whoever is up first while the cups move, then picks, opens, or has just opened a cup */
+  const pickerId = n < 2 ? (participants[0]?.id ?? '') : finalOn ? '' : showing && reveal ? reveal.player : cur;
+  const opened = new Map(snap.cups.filter((c) => c.openedBy).map((c) => [c.openedBy!, c.index]));
 
+  // ---- where everyone stands ----
+  const spots = useMemo(() => {
+    const at = new Map<string, Spot & { z: number; back?: boolean }>();
+    const { spots: home } = homeSpots(w, h, n);
+    if (finalOn) {
+      const rest = game.players.map((p) => p.participant.id).filter((id) => !snap.order.includes(id));
+      const { front, back } = finalSpots(w, h, snap.order.length, rest.length);
+      snap.order.forEach((id, i) => at.set(id, { ...front[i], z: 10 }));
+      rest.forEach((id, i) => at.set(id, { ...back[i], z: Math.round((back[i].y / h) * 10), back: true }));
+      return at;
+    }
+    game.players.forEach((p, i) => at.set(p.participant.id, { ...home[i], z: Math.round((home[i].y / h) * 10) }));
+    return at;
+  }, [w, h, n, finalOn, snap.order, game]);
+
+  const size = pickerSize(w, h);
+  const spotOf = (id: string): Spot & { z: number; back?: boolean } => {
+    const spot = spots.get(id)!;
+    const cup = opened.get(id);
+    // the final: everyone steps up behind their own cup for the reveal
+    if (finalOn && cup !== undefined && !spot.back && snap.phase !== 'turn') return { ...spot, x: lay.cups[cup].x };
+    if (id !== pickerId) return spot;
+    // the one picking leans over to the cup they chose
+    const lean = cup !== undefined ? (lay.cups[cup].x - w / 2) * 0.62 : 0;
+    return { x: w / 2 + lean, y: lay.backY + size * 0.2, size, z: 20 };
+  };
+
+  const moodOf = (id: string): Mood => {
+    const ex = snap.exits[id];
+    if (ex?.kind === 'last') return 'sweat';
+    if (found && showing && reveal?.player === id) return isSafe ? 'happy' : 'shock';
+    if (ex) return ex.kind === 'safe' ? 'happy' : 'dizzy';
+    if (finalOn) return snap.phase === 'lift' ? 'shock' : inTurn && id === cur ? 'sweat' : 'normal';
+    if (id === pickerId) {
+      if (snap.phase === 'turn') return 'sweat';
+      if (snap.phase === 'lift') return 'shock';
+      if (!showing) return 'normal';
+      return isSafe ? 'dizzy' : 'happy';
+    }
+    return found && showing ? 'shock' : 'normal';
+  };
+
+  // ---- words ----
   const mission = isSafe
-    ? { short: '통과 컵', goal: `찾으면 ${snap.rank}등 통과`, title: '이번 판은 통과 컵을 찾으세요' }
-    : { short: '꽝 컵', goal: `고르면 ${snap.rank}등 탈락`, title: '이번 판은 꽝을 피하세요' };
+    ? { name: '통과 컵', goal: `찾으면 ${snap.rank}등 통과`, title: '이번 판은 통과 컵을 찾으세요' }
+    : { name: '꽝 컵', goal: `고르면 ${snap.rank}등 탈락`, title: '이번 판은 꽝을 피하세요' };
+  const missionIcon = isSafe ? <Ticket aria-hidden /> : <Skull aria-hidden />;
+  const finalCaption =
+    band > 1
+      ? isSafe
+        ? `황금 컵을 찾은 한 명만 ${snap.rank}등 통과 · 못 찾은 ${band}명 당첨`
+        : `꽝을 고른 한 명만 ${snap.rank}등 · 피한 ${band}명 당첨`
+      : isSafe
+        ? `황금 컵을 찾으면 ${snap.rank}등 통과 · 남으면 ${rankLabel(target)}`
+        : `꽝을 고르면 ${snap.rank}등 · 피하면 ${target}등`;
 
-  const banner = (() => {
-    if (snap.phase === 'done' && lastP) {
-      return {
-        who: lastP,
-        title: n > 1 ? `${lastP.name} ${target}등` : `${lastP.name} 1등`,
-        sub: n > 1 ? (target === 1 ? '끝까지 꽝을 피했습니다' : '끝까지 통과하지 못했습니다') : '참가자가 한 명입니다',
-        tone: 'done' as const,
-      };
-    }
-    if (!started || snap.phase === 'ready')
-      return {
-        who: undefined,
-        title: '컵을 놓는 중',
-        sub: n > 1 ? `${mission.title} · ${mission.goal}` : '',
-        tone: 'idle' as const,
-      };
-    if (snap.phase === 'shuffle')
-      return {
-        who: undefined,
-        title: mission.title,
-        sub: `${snap.round}라운드 · 컵 ${m}개 중 ${mission.short} 1개 · ${mission.goal}`,
-        tone: isSafe ? ('mission-safe' as const) : ('mission-out' as const),
-      };
-    if (reveal && snap.phase === 'reveal') {
-      const p = pOf(reveal.player)!;
-      if (found && !isSafe)
-        return {
-          who: p,
-          title: `${p.name} 꽝!`,
-          sub: `${snap.rank}등 탈락 · 다음 판은 컵 ${Math.min(6, snap.alive)}개`,
-          tone: 'bust' as const,
-        };
+  const finalIntro = finalOn && snap.phase === 'shuffle';
+  /** The line over the players: whose turn it is, what came out */
+  const call = ((): { id: string; tone: StageTone | 'final'; icon?: React.ReactNode; text: string } | null => {
+    if (n < 2 || finalIntro) return null;
+    if (!started || snap.phase === 'shuffle')
+      return { id: `m${snap.round}`, tone: 'final', icon: missionIcon, text: mission.title };
+    if (showing && reveal) {
+      const name = nameOf(reveal.player);
       if (found)
-        return {
-          who: p,
-          title: `${p.name} ${snap.rank}등 통과!`,
-          sub: '황금 컵 발견, 탈출 성공',
-          tone: 'gold' as const,
-        };
-      if (!isSafe) return { who: p, title: `${p.name} 무사`, sub: '휴, 꽝이 아니었습니다', tone: 'miss' as const };
-      return { who: p, title: `${p.name} 빈 컵`, sub: '아쉽다, 다음 사람', tone: 'miss' as const };
+        return isSafe
+          ? { id: `f${snap.round}`, tone: 'safe', icon: missionIcon, text: `${name} 황금 컵! ${snap.rank}등 통과` }
+          : { id: `f${snap.round}`, tone: 'out', icon: missionIcon, text: `${name} 꽝! ${snap.rank}등 탈락` };
+      return { id: `r${snap.round}-${snap.turnNo}`, tone: 'idle', text: isSafe ? `${name} 빈 컵` : `${name} 무사` };
     }
-    if (snap.phase === 'lift' && curP)
-      return { who: curP, title: `${curP.name}…`, sub: '두근두근', tone: 'turn' as const };
-    if (curP)
-      return {
-        who: curP,
-        title: `${curP.name} 차례`,
-        sub: snap.forced
-          ? `남은 컵이 하나뿐, ${mission.short} 확정`
-          : isSafe
-            ? '황금 컵을 찾으면 바로 통과'
-            : '꽝만 피하면 무사',
-        tone: 'turn' as const,
-      };
-    return { who: undefined, title: '', sub: '', tone: 'idle' as const };
+    if (snap.phase === 'lift')
+      return finalOn
+        ? { id: 'lift', tone: 'final', text: `${cupsWord(m)}을 동시에 엽니다…` }
+        : {
+            id: `l${snap.round}-${snap.turnNo}`,
+            tone: 'turn',
+            text: snap.forced ? `남은 컵이 하나뿐, ${mission.name} 확정` : `${nameOf(cur)}, 두근두근…`,
+          };
+    if (!cur) return null;
+    // The one before the last finalist hears who gets the cup left over
+    const lastPicker = finalOn && snap.turnNo === snap.order.length - 2 ? snap.order.at(-1) : undefined;
+    return {
+      id: `t${snap.round}-${snap.turnNo}`,
+      tone: 'turn',
+      text: `${nameOf(cur)}, 컵을 고르세요${lastPicker ? ` · 남은 컵은 ${nameOf(lastPicker)}` : ''}`,
+    };
   })();
 
   // live ranking: alive first (seat order), then decided (best rank first)
@@ -613,18 +553,148 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
     if (!rb) return 1;
     return ra - rb;
   });
+  const boardRows: StageRow[] = rows.map(({ participant }) => {
+    const id = participant.id;
+    const ex = snap.exits[id];
+    const turnNo = snap.order.indexOf(id);
+    let tone: StageTone = 'idle';
+    let status = started && turnNo >= 0 ? `${turnNo + 1}번째` : '대기';
+    if (lockedIds.includes(id)) {
+      tone = 'pay';
+      status = '당첨';
+    } else if (ex) {
+      tone = ex.kind === 'safe' ? 'safe' : ex.kind === 'out' ? 'out' : 'idle';
+      status = ex.kind === 'safe' ? '통과' : ex.kind === 'out' ? '탈락' : '대기';
+    } else if (finalOn ? inTurn && id === cur : id === pickerId && !snap.missed.includes(id)) {
+      tone = 'turn';
+      status = '차례';
+    } else if (finalOn && opened.has(id)) status = '선택 완료';
+    else if (snap.missed.includes(id)) status = isSafe ? '빈 컵' : '무사';
+    return { participant, rank: ex && `${ex.rank}등`, status, tone };
+  });
 
-  const showRing = snap.phase === 'turn' && started && !snap.forced;
-  const charSize: 'md' | 'lg' = narrow ? 'md' : 'lg';
+  // ---- pieces ----
+  const tall = isTall(w, h);
+  const glide = reducedMotion ? '' : 'transition-transform duration-500 ease-out';
+  /** Names under the crowd only where they fit; the standings carry them all */
+  const crowdNames = homeSpots(w, h, n).rows === 1;
+
+  const renderPlayer = (id: string) => {
+    const p = pOf(id)!;
+    const s = spotOf(id);
+    const ex = snap.exits[id];
+    const finder = found && showing && reveal?.player === id;
+    return (
+      <div
+        key={id}
+        className={`absolute left-0 top-0 w-0 h-0 ${glide}`}
+        style={{ transform: `translate(${s.x}px, ${s.y}px)`, zIndex: s.z, opacity: s.back ? 0.75 : 1 }}
+      >
+        <div
+          className={`absolute left-0 top-0 ${glide} ${ex?.kind === 'out' && !finder ? 'grayscale' : ''}`}
+          style={
+            {
+              // the sprite's `w-20` follows the stage's rebased spacing; here it stays SPRITE px
+              '--spacing': '4px',
+              width: SPRITE,
+              height: SPRITE,
+              transformOrigin: '0 0',
+              transform: `translate(${-s.size / 2}px, ${-s.size}px) scale(${s.size / SPRITE})`,
+            } as React.CSSProperties
+          }
+        >
+          <MemberCharacter
+            participant={p}
+            size="lg"
+            isWinner={finder && isSafe}
+            isRunning={(inTurn && id === cur) || (snap.phase === 'lift' && (finalOn ? !s.back : id === pickerId))}
+            mood={moodOf(id)}
+            showDust={false}
+            showCatchphrase={false}
+          />
+        </div>
+      </div>
+    );
+  };
+
+  const renderTag = (id: string) => {
+    const s = spotOf(id);
+    const duel = finalOn ? snap.order.indexOf(id) : -1;
+    const big = duel >= 0 || id === pickerId;
+    if (!big && (!crowdNames || finalOn)) return null;
+    if (!big && pickerId && Math.abs(s.x - spotOf(pickerId).x) < size * 0.42) return null;
+    const ex = snap.exits[id];
+    let status = '';
+    // a row of three or four has room for the names alone; the standings say the rest
+    if (duel >= 0 && snap.order.length > 2) status = '';
+    else if (duel >= 0 && !ex)
+      status = opened.has(id)
+        ? '선택 완료'
+        : inTurn && id === cur
+          ? '선택 중'
+          : duel === 0
+            ? '먼저 선택'
+            : duel === snap.order.length - 1
+              ? '남은 컵'
+              : `${duel + 1}번째 선택`;
+    else if (duel >= 0)
+      status = ex.kind === 'last' ? '당첨' : ex.kind === 'safe' ? `${ex.rank}등 통과` : `${ex.rank}등 꽝`;
+    const paint =
+      ex?.kind === 'last'
+        ? 'bg-rose-600 text-white'
+        : ex?.kind === 'safe'
+          ? 'bg-emerald-600 text-white'
+          : duel >= 0
+            ? DUEL[duel % DUEL.length]
+            : id === pickerId
+              ? 'bg-amber-400 text-amber-950'
+              : 'bg-slate-950/85 text-white';
+    return (
+      <div
+        key={id}
+        className={`absolute left-0 top-0 w-0 h-0 ${glide}`}
+        style={{ transform: `translate(${s.x}px, ${lay.backY}px)`, zIndex: big ? 2 : 1 }}
+      >
+        <span
+          className={`absolute left-0 bottom-0 -translate-x-1/2 flex items-baseline gap-1.5 whitespace-nowrap rounded-lg font-black leading-tight ${
+            big ? 'px-2.5 py-0.5 text-base sm:text-xl' : 'px-1.5 text-xs sm:text-sm'
+          } ${paint}`}
+          style={duel >= 0 ? { maxWidth: (w / snap.order.length) * 0.98 } : undefined}
+        >
+          <span className="truncate">{nameOf(id)}</span>
+          {status && <span className="text-xs sm:text-sm font-extrabold">{status}</span>}
+        </span>
+      </div>
+    );
+  };
 
   const renderCup = (c: Cup, i: number) => {
-    const canPick = started && snap.phase === 'turn' && !c.opened && !snap.forced;
+    const spot = lay.cups[i];
+    const canPick = pickable && !c.opened;
     const opener = c.openedBy ?? '';
     const duelIdx = finalOn ? snap.order.indexOf(opener) : -1;
+    // A final-round cup stays down once picked until every finalist has one
     const state =
-      c.special === undefined ? '여는 중' : c.special ? (isSafe ? '통과 컵' : '꽝') : isSafe ? '빈 컵' : '무사';
+      c.special === undefined
+        ? finalOn && snap.phase !== 'lift'
+          ? '선택'
+          : '여는 중'
+        : c.special
+          ? isSafe
+            ? '통과 컵'
+            : '꽝'
+          : isSafe
+            ? '빈 컵'
+            : '무사';
     const label = c.opened ? `${i + 1}번 컵, ${nameOf(opener)} ${state}` : `${i + 1}번 컵`;
     const revealed = c.opened && c.special !== undefined;
+    /** Being lifted or just lifted; afterwards the cup is set down upside up behind its place */
+    const fresh = (!finalOn && reveal?.cup === i && snap.phase === 'reveal') || !revealed;
+    const dir = spot.x < w / 2 - 1 ? -1 : 1;
+    let pose = '';
+    if (revealed && fresh) pose = `translate(${dir * (m > 4 ? 26 : 46)}%, -70%) rotate(${dir * 30}deg)`;
+    else if (revealed) pose = `translate(${finalOn ? dir * 44 : 20}%, -17%) rotate(188deg) scale(0.56)`;
+    else if (c.opened && !finalOn) pose = `translate(${dir * 6}%, -16%) rotate(${dir * 9}deg)`;
     return (
       <button
         key={i}
@@ -635,162 +705,88 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
         aria-label={label}
         aria-disabled={!canPick}
         onClick={() => canPick && tryPick(i)}
-        className={`group relative flex flex-col items-center rounded-xl outline-none focus-visible:ring-4 focus-visible:ring-sky-400 ${
+        className={`cups-cell group absolute rounded-2xl outline-none focus-visible:ring-4 focus-visible:ring-white ${
           canPick ? 'cursor-pointer' : 'cursor-default'
         }`}
-        style={{ width: cupW, minHeight: 44 }}
+        style={{ left: spot.x - cupW * 0.54, top: spot.y - cupH * 0.98, width: cupW * 1.08, height: cupH * 1.06 }}
       >
-        <div className="relative w-full" style={{ height: shellH + liftH }}>
-          {revealed && (
-            <div
-              className={`absolute left-[8%] right-[8%] bottom-0 ${c.special ? 'animate-pop-in' : ''}`}
-              style={{ height: Math.round(cupW * 0.68) }}
-            >
-              <UnderCup content={contentOf(!!c.special, snap.kind)} />
-            </div>
-          )}
-          <div
-            ref={(el) => {
-              moverRefs.current[i] = el;
-            }}
-            className="absolute inset-x-0 bottom-0 will-change-transform"
-            style={{ height: shellH }}
+        {revealed && (
+          <span
+            className={`absolute z-[1] left-[4%] right-[4%] bottom-0 ${c.special ? 'animate-pop-in' : ''} ${
+              fresh || finalOn || c.special ? '' : 'opacity-70'
+            }`}
+            style={{ height: cupW * 1.1 }}
           >
-            <div
-              className={`w-full h-full transition-transform ease-out motion-reduce:transition-none ${finalOn ? 'duration-700' : 'duration-300'} ${
-                canPick ? 'group-hover:-translate-y-1.5 group-active:translate-y-0' : ''
-              } ${revealed ? 'opacity-90' : ''}`}
-              style={
-                revealed || (c.opened && !finalOn)
-                  ? { transform: `translateY(${-liftH}px) rotate(-14deg) scale(0.8)` }
-                  : undefined
-              }
-            >
-              <CupShell />
-            </div>
-          </div>
-        </div>
+            <UnderCup content={contentOf(!!c.special, snap.kind)} />
+          </span>
+        )}
         <span
-          className={`mt-0.5 h-5 max-w-full truncate px-1.5 rounded text-[11px] sm:text-xs font-bold leading-5 ${
-            duelIdx >= 0
-              ? DUEL[duelIdx].chip
-              : c.opened
-                ? c.special
-                  ? isSafe
-                    ? 'bg-amber-400 text-amber-950'
-                    : 'bg-lime-600 text-white'
-                  : c.special === false
-                    ? 'bg-white text-slate-600'
-                    : 'bg-white text-slate-700'
-                : finalOn
-                  ? 'text-slate-400 tabular-nums'
-                  : 'text-amber-800/70 tabular-nums'
-          }`}
+          ref={(el) => {
+            moverRefs.current[i] = el;
+          }}
+          className="absolute block"
+          style={{ left: cupW * 0.04, bottom: cupH * 0.02, width: cupW, height: cupH }}
         >
-          {c.opened ? nameOf(opener) : i + 1}
+          {/* shadow on the counter, and the light leaking out before the final's cups open */}
+          {!revealed && (
+            <span
+              className="absolute rounded-[50%] bg-[#2a1005]/50"
+              style={{ left: '2%', right: '-12%', bottom: '-6%', height: '22%' }}
+            />
+          )}
+          {finalOn && !revealed && (
+            <span
+              ref={(el) => {
+                glowRefs.current[i] = el;
+              }}
+              className="absolute rounded-[50%] "
+              style={{
+                left: '-26%',
+                right: '-26%',
+                bottom: '-18%',
+                height: '46%',
+                opacity: 0,
+                background: 'radial-gradient(closest-side, #fff3c4 45%, #ffd25e 68%, #ffd25e00)',
+              }}
+            />
+          )}
+          <span
+            className={`absolute inset-0 block transition-transform ease-out motion-reduce:transition-none ${
+              finalOn && revealed ? 'cups-off' : 'duration-300'
+            } ${canPick ? 'group-hover:-translate-y-2 group-active:translate-y-0' : ''}`}
+            style={pose ? ({ transform: pose, '--dir': dir } as React.CSSProperties) : undefined}
+          >
+            <CupShell
+              upright={revealed && !fresh}
+              badge={snap.phase === 'shuffle' || !started ? '?' : String(i + 1)}
+              open={revealed}
+            />
+          </span>
         </span>
+        {c.opened && (!revealed || finalOn || !fresh) && (
+          <span
+            className={`absolute left-1/2 -translate-x-1/2 max-w-[125%] truncate rounded-md px-1.5 text-xs font-black leading-tight whitespace-nowrap ${
+              duelIdx >= 0 ? DUEL[duelIdx % DUEL.length] : 'bg-slate-950/85 text-white'
+            }`}
+            style={{ bottom: lay.rows > 1 ? 0 : -cupH * 0.07 }}
+          >
+            {nameOf(opener)}
+          </span>
+        )}
       </button>
     );
   };
 
-  const cupsGrid = (
-    <div
-      role="group"
-      aria-label="컵"
-      onKeyDown={onGridKey}
-      className="relative grid justify-center"
-      style={{ gridTemplateColumns: `repeat(${cols}, ${cupW}px)`, columnGap: gap }}
-    >
-      {snap.cups.map(renderCup)}
-    </div>
-  );
-
-  // ---- final duel ----
-  const duelCard = (id: string, idx: number) => {
-    const p = pOf(id);
-    if (!p) return null;
-    const ex = snap.exits[id];
-    const isCur = snap.phase === 'turn' && id === cur;
-    const status = ex
-      ? ex.kind === 'last'
-        ? {
-            text: `${target}등 당첨`,
-            cls: 'bg-rose-600 text-white',
-            icon: <HandCoins className="w-4 h-4" aria-hidden />,
-          }
-        : ex.kind === 'safe'
-          ? {
-              text: `${ex.rank}등 통과`,
-              cls: 'bg-amber-400 text-amber-950',
-              icon: <Ticket className="w-4 h-4" aria-hidden />,
-            }
-          : {
-              text: `${ex.rank}등 꽝`,
-              cls: 'bg-lime-500 text-lime-950',
-              icon: <Skull className="w-4 h-4" aria-hidden />,
-            }
-      : isCur
-        ? { text: '선택 중', cls: DUEL[idx].chip, icon: <Hand className="w-4 h-4" aria-hidden /> }
-        : snap.phase === 'lift'
-          ? { text: '두근두근', cls: 'bg-white/15 text-white', icon: null }
-          : { text: idx === 0 ? '먼저 선택' : '남은 컵', cls: 'bg-white/10 text-slate-200', icon: null };
-    const lost = ex?.kind === 'last' || ex?.kind === 'out';
-    return (
-      <div
-        className={`flex flex-col items-center gap-1.5 sm:gap-2 min-w-0 ${idx === 0 ? 'order-1' : 'order-2 sm:order-3'}`}
-      >
-        <div
-          className={`rounded-full ring-4 ${DUEL[idx].ring} ${isCur ? 'ring-offset-4 ring-offset-slate-900' : ''} bg-white/10 p-1 sm:p-2 transition-transform motion-reduce:transition-none ${
-            ex?.kind === 'safe' ? 'scale-105' : ''
-          } ${lost && ex?.kind !== 'last' ? 'grayscale-[0.5]' : ''}`}
-        >
-          <div className={narrow ? '' : 'scale-125 m-2'}>
-            <MemberCharacter
-              participant={p}
-              size={charSize}
-              isWinner={ex?.kind === 'safe'}
-              isRunning={isCur || snap.phase === 'lift'}
-              mood={
-                ex?.kind === 'safe' ? 'happy' : ex?.kind === 'last' ? 'sweat' : ex?.kind === 'out' ? 'shock' : 'normal'
-              }
-              showDust={false}
-            />
-          </div>
-        </div>
-        <div className={`text-base sm:text-2xl font-black truncate max-w-full ${DUEL[idx].text}`}>{p.name}</div>
-        <div
-          key={status.text}
-          className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-xs sm:text-sm font-black whitespace-nowrap animate-pop-in ${status.cls} ${
-            ex?.kind === 'last' ? 'animate-pulse' : ''
-          }`}
-        >
-          {status.icon}
-          {status.text}
-        </div>
-      </div>
-    );
-  };
-
-  const finalCaption = isSafe
-    ? `황금 컵을 찾으면 ${snap.rank}등 통과 · 남으면 ${rankLabel(target)}`
-    : `꽝을 고르면 ${snap.rank}등 · 피하면 ${target}등`;
-  const finalLine = (() => {
-    if (snap.phase === 'shuffle' || snap.phase === 'ready') return '컵을 섞는 중…';
-    if (snap.phase === 'turn' && curP) {
-      const other = snap.order.find((id) => id !== cur);
-      return `${curP.name}, 컵을 고르세요 · 남은 컵은 ${nameOf(other ?? '')}`;
-    }
-    if (snap.phase === 'lift') return '두 잔을 동시에 엽니다…';
-    if (found && reveal) {
-      const f = nameOf(reveal.player);
-      return isSafe ? `${f} 황금 컵! ${snap.rank}등 통과` : `${f} 꽝! ${snap.rank}등`;
-    }
-    return '';
-  })();
+  const special = found && showing && reveal ? lay.cups[reveal.cup] : undefined;
+  const light = isSafe ? 'gold' : 'lime';
+  // the stamp beside the finder's head, on the side with room for it
+  const finderX = special && reveal ? spotOf(reveal.player).x : 0;
+  const stampX = finderX + size * (finderX > w * 0.56 ? -0.66 : 0.66);
 
   return (
     <GameShell
       game={meta}
+      mood={locked ? 'win' : finalOn ? 'final' : 'calm'}
       count={count}
       goText={n > 1 ? (game.roundKind === 'safe' ? '통과 컵을 찾으세요!' : '꽝을 피하세요!') : '컵을 고르세요!'}
       elapsed={elapsed}
@@ -799,314 +795,170 @@ export const CupsView: React.FC<GameViewProps> = ({ participants, targetRank, on
       onToggleFast={toggleFast}
       onCancel={onCancel}
       status={
-        <>
-          <button
-            type="button"
-            onClick={() => setAuto((a) => !a)}
-            aria-pressed={auto}
-            aria-label="자동 진행"
-            title="차례마다 기다리지 않고 바로 무작위로 고릅니다"
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
-              auto
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            <Zap className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">자동 진행</span>
-            <span className="sm:hidden">자동</span>
-          </button>
-        </>
+        <button
+          type="button"
+          onClick={() => setAuto((a) => !a)}
+          aria-pressed={auto}
+          aria-label="자동 진행"
+          title="차례마다 기다리지 않고 바로 무작위로 고릅니다"
+          className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap"
+        >
+          <Zap className="w-3.5 h-3.5" aria-hidden />
+          <span className="hidden sm:inline">자동 진행</span>
+          <span className="sm:hidden">자동</span>
+        </button>
       }
       danger={danger}
     >
-      <div className="flex flex-col md:flex-row gap-3 flex-1 items-stretch md:items-start md:justify-center">
-        <div ref={shakeRef} className="w-full md:flex-1 md:max-w-4xl min-w-0">
-          <div
-            ref={areaRef}
-            className={`relative rounded-[2rem] border-2 shadow-inner overflow-hidden p-2 sm:p-4 transition-colors duration-700 motion-reduce:transition-none ${
-              finalOn ? 'bg-slate-900 border-slate-700' : 'bg-amber-100/60 border-amber-300/80'
-            }`}
-          >
-            {finalOn ? (
-              <div className="relative">
-                {/* spotlight */}
+      <StageLayout phoneHeight="min(118vw, 56dvh)" board={<StageBoard rows={boardRows} />}>
+        <div ref={shakeRef} className="absolute inset-0">
+          <div ref={areaRef} className="absolute inset-0">
+            <CupsDefs />
+            {/* the camera closes in on the final's cups during the drumroll */}
+            <div ref={sceneRef} className="absolute inset-0" style={{ transformOrigin: '50% 70%' }}>
+              <div className="absolute inset-0 isolate pointer-events-none" aria-hidden>
+                {special && (
+                  <div className="absolute" style={{ left: special.x, top: lay.backY }}>
+                    <Beam key={`beam-${snap.round}`} w={cupW * 0.9} h={h * 0.62} light={light} />
+                  </div>
+                )}
+                {game.players.map((p) => renderPlayer(p.participant.id))}
+              </div>
+              <Counter w={w} h={h} backY={lay.backY} frontY={lay.frontY} />
+              {/* the final leaves light only around the cups */}
+              <div
+                className="absolute pointer-events-none transition-opacity duration-700"
+                style={{
+                  left: -w * 0.14,
+                  width: w * 1.64,
+                  top: lay.backY - h * 0.012,
+                  height: h * 1.2,
+                  opacity: finalOn && !locked ? 1 : 0,
+                  background: `radial-gradient(ellipse ${w * 0.5}px ${h * 0.46}px at ${w * 0.64}px ${h * 0.24}px, transparent 45%, rgba(8, 4, 18, 0.82) 100%)`,
+                }}
+                aria-hidden
+              />
+
+              {/* time left to pick */}
+              <div
+                role="timer"
+                aria-label={auto ? '자동 선택 중' : `자동 선택까지 ${secs}초`}
+                className="absolute rounded-full overflow-hidden bg-slate-950/80 border-2 border-slate-950/80"
+                style={{
+                  left: (w - lay.barW) / 2,
+                  width: lay.barW,
+                  top: lay.backY + h * 0.022,
+                  height: Math.max(12, h * 0.03),
+                  visibility: inTurn && !snap.forced ? 'visible' : 'hidden',
+                }}
+              >
                 <div
-                  className="absolute inset-0 pointer-events-none"
+                  ref={barRef}
+                  className={`h-full w-full origin-left rounded-full ${secs <= 1 && !auto ? 'bg-rose-500' : 'bg-amber-400'}`}
+                />
+              </div>
+
+              {special && (
+                // clipped at the counter's back edge, so the light never washes out a face
+                <div
+                  className="absolute overflow-hidden pointer-events-none"
+                  style={{ left: -w * 0.14, width: w * 1.64, top: lay.backY, height: h * 1.2 }}
+                  aria-hidden
+                >
+                  <div
+                    className="absolute"
+                    style={{ left: special.x + w * 0.14, top: special.y - cupH * 0.4 - lay.backY }}
+                  >
+                    <Burst key={`burst-${snap.round}`} size={cupW * 4.4} light={light} />
+                  </div>
+                </div>
+              )}
+
+              <div className="absolute inset-0 pointer-events-none">
+                {game.players.map((p) => renderTag(p.participant.id))}
+              </div>
+
+              <div
+                ref={gridRef}
+                role="group"
+                aria-label="컵"
+                onKeyDown={onGridKey}
+                data-cups-idle={pickable ? undefined : ''}
+                className="absolute inset-0 isolate"
+              >
+                {snap.cups.map(renderCup)}
+              </div>
+
+              {special && !finalOn && (
+                <div
+                  className="absolute pointer-events-none"
                   style={{
-                    background: 'radial-gradient(ellipse 55% 70% at 50% 60%, rgba(253,230,138,0.22), transparent 70%)',
+                    left: stampX,
+                    top: lay.backY - size * 0.5,
+                    transform: 'translate(-50%, -50%) rotate(-8deg)',
                   }}
                   aria-hidden
-                />
-                <div className="relative text-center pt-1 sm:pt-2">
+                >
                   <div
-                    key="final-title"
-                    className="inline-flex items-center gap-2 text-3xl sm:text-5xl font-black text-amber-300 animate-pop-in drop-shadow-[0_3px_0_rgba(0,0,0,0.4)]"
-                  >
-                    <Sparkles className="w-7 h-7 sm:w-10 sm:h-10" aria-hidden />
-                    마지막 두 잔!
-                    <Sparkles className="w-7 h-7 sm:w-10 sm:h-10" aria-hidden />
-                  </div>
-                  <p className="mt-1 text-sm sm:text-lg font-bold text-slate-200 break-keep">{finalCaption}</p>
-                </div>
-                <div className="relative mt-3 sm:mt-5 grid grid-cols-2 sm:grid-cols-[1fr_auto_1fr] items-center gap-x-3 gap-y-3 sm:gap-6">
-                  {snap.order[0] && duelCard(snap.order[0], 0)}
-                  <div className="col-span-2 sm:col-span-1 order-3 sm:order-2 flex flex-col items-center">
-                    <div className="rounded-3xl bg-gradient-to-b from-amber-900/40 to-amber-950/60 border-2 border-amber-700/50 px-3 pt-2 pb-2 sm:px-6 sm:pt-4">
-                      {cupsGrid}
-                    </div>
-                  </div>
-                  {snap.order[1] && duelCard(snap.order[1], 1)}
-                </div>
-                <div className="relative mt-3 sm:mt-4 flex items-center justify-center gap-3 min-h-[56px] sm:min-h-[80px]">
-                  {showRing && <TurnRing ringRef={ringRef} secs={secs} auto={auto} dark big />}
-                  <p
-                    key={finalLine}
-                    className={`text-lg sm:text-3xl font-black break-keep text-center animate-pop-in ${
-                      found ? (isSafe ? 'text-amber-300' : 'text-lime-300') : 'text-white'
+                    key={`stamp-${snap.round}`}
+                    className={`animate-pop-in px-4 py-1 rounded-2xl text-4xl sm:text-5xl font-black whitespace-nowrap border-4 border-white ${
+                      isSafe ? 'bg-amber-400 text-amber-950' : 'bg-lime-600 text-white'
                     }`}
                   >
-                    {finalLine}
-                  </p>
-                </div>
-                {lastP && (
-                  <div className="relative mt-1 mb-1 flex justify-center">
-                    <div
-                      key="final-lock"
-                      className="animate-pop-in flex items-center gap-2 px-4 py-2 rounded-2xl bg-rose-600 text-white text-lg sm:text-2xl font-black shadow-lg border-2 border-rose-300"
-                    >
-                      <HandCoins className="w-6 h-6 sm:w-7 sm:h-7" aria-hidden />
-                      {lastP.name} {rankLabel(target)} 당첨
-                    </div>
+                    {isSafe ? '통과!' : '꽝!'}
                   </div>
-                )}
-              </div>
-            ) : (
-              <>
-                {/* turn banner */}
-                <div
-                  className={`relative flex items-center gap-3 sm:gap-4 rounded-2xl px-3 py-2 sm:px-4 min-h-[72px] sm:min-h-[96px] border transition-colors ${
-                    banner.tone === 'bust'
-                      ? 'bg-lime-100 border-lime-400'
-                      : banner.tone === 'gold' || banner.tone === 'mission-safe'
-                        ? 'bg-amber-50 border-amber-400'
-                        : banner.tone === 'mission-out'
-                          ? 'bg-lime-50 border-lime-300'
-                          : banner.tone === 'done'
-                            ? 'bg-rose-50 border-rose-400'
-                            : 'bg-white/90 border-amber-200'
-                  }`}
-                >
-                  {banner.who ? (
-                    <div
-                      className={`relative shrink-0 rounded-full ${banner.tone === 'done' ? 'ring-4 ring-rose-400' : ''} ${banner.tone === 'bust' ? 'grayscale-[0.4]' : ''}`}
-                    >
-                      <MemberCharacter
-                        participant={banner.who}
-                        size={charSize}
-                        isWinner={banner.tone === 'gold'}
-                        mood={
-                          banner.tone === 'gold'
-                            ? 'happy'
-                            : banner.tone === 'bust'
-                              ? 'shock'
-                              : banner.tone === 'done'
-                                ? 'sweat'
-                                : 'normal'
-                        }
-                        isRunning={banner.tone === 'turn'}
-                        showDust={false}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      className={`shrink-0 w-14 h-14 sm:w-20 sm:h-20 rounded-full flex items-center justify-center ${
-                        banner.tone === 'mission-out' ? 'bg-lime-200 text-lime-800' : 'bg-amber-200/80 text-amber-700'
-                      }`}
-                      aria-hidden
-                    >
-                      {banner.tone === 'mission-out' ? (
-                        <Skull className="w-8 h-8 sm:w-10 sm:h-10" />
-                      ) : (
-                        <Ticket className="w-8 h-8 sm:w-10 sm:h-10" />
-                      )}
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div
-                      key={banner.title}
-                      className={`text-lg sm:text-2xl font-black leading-tight break-keep animate-pop-in ${
-                        banner.tone === 'bust'
-                          ? 'text-lime-800'
-                          : banner.tone === 'gold'
-                            ? 'text-amber-700'
-                            : 'text-slate-900'
-                      }`}
-                    >
-                      {banner.title}
-                    </div>
-                    <div className="mt-0.5 text-xs sm:text-sm font-bold text-slate-500 break-keep">{banner.sub}</div>
-                  </div>
-                  {showRing && <TurnRing ringRef={ringRef} secs={secs} auto={auto} />}
                 </div>
+              )}
+            </div>
 
-                {/* mission + round order */}
-                {snap.round > 0 && snap.phase !== 'done' && (
-                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <div
-                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs sm:text-sm font-black border ${
-                        isSafe
-                          ? 'bg-amber-300 text-amber-950 border-amber-400'
-                          : 'bg-lime-200 text-lime-900 border-lime-400'
-                      }`}
-                    >
-                      {isSafe ? <Ticket className="w-4 h-4" aria-hidden /> : <Skull className="w-4 h-4" aria-hidden />}
-                      <span>
-                        {snap.round}/{game.totalRounds}판 · {mission.short}
-                      </span>
-                      <span className="font-bold opacity-80">{mission.goal}</span>
-                    </div>
-                    <ol className="flex flex-wrap items-center gap-1" aria-label={`${snap.round}라운드 순서`}>
-                      {snap.order.map((id, i) => {
-                        const p = pOf(id)!;
-                        const missed = snap.missed.includes(id);
-                        const isCur = id === cur && picking;
-                        const finder = found && reveal?.player === id;
-                        return (
-                          <li
-                            key={id}
-                            title={`${i + 1}. ${p.name}`}
-                            aria-label={`${i + 1}번째 ${p.name}${missed ? (isSafe ? ' 빈 컵' : ' 무사') : finder ? (isSafe ? ' 통과' : ' 꽝') : isCur ? ' 차례' : ''}`}
-                            className={`relative w-7 h-7 rounded-full flex items-center justify-center text-sm border transition-all motion-reduce:transition-none ${
-                              finder
-                                ? isSafe
-                                  ? 'bg-amber-300 border-amber-500'
-                                  : 'bg-lime-200 border-lime-500'
-                                : missed
-                                  ? 'bg-white border-slate-200 opacity-50'
-                                  : isCur
-                                    ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-400 scale-110'
-                                    : 'bg-white border-amber-200'
-                            }`}
-                          >
-                            <span aria-hidden>{emojiOf(p)}</span>
-                            {missed &&
-                              (isSafe ? (
-                                <X
-                                  className="absolute -bottom-1 -right-1 w-3.5 h-3.5 p-px rounded-full bg-slate-400 text-white"
-                                  aria-hidden
-                                />
-                              ) : (
-                                <Check
-                                  className="absolute -bottom-1 -right-1 w-3.5 h-3.5 p-px rounded-full bg-emerald-500 text-white"
-                                  aria-hidden
-                                />
-                              ))}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                    {snap.waiting.length > 0 && (
-                      <span className="text-[11px] sm:text-xs font-bold text-amber-800/80">
-                        이번 판 대기 {snap.waiting.length}명
-                      </span>
-                    )}
-                  </div>
-                )}
+            <div ref={flashRef} className="absolute -inset-[45%] opacity-0 pointer-events-none z-30" />
 
-                {/* table */}
-                <div className="mt-2 rounded-2xl bg-gradient-to-b from-amber-50 to-orange-100 border-4 border-amber-200/80 px-1 pt-2 pb-2 sm:px-4 sm:pt-3">
-                  {cupsGrid}
-                  {m === 0 && (
-                    <div className="py-6 text-center text-sm font-bold text-amber-800">
-                      <Crown className="w-8 h-8 mx-auto text-amber-500" aria-hidden />
-                      혼자라 컵 없이 1등입니다
-                    </div>
-                  )}
-                  <p className="mt-1 min-h-4 flex items-center justify-center gap-1 text-[11px] sm:text-xs font-bold text-amber-800/80">
-                    {started && snap.phase === 'turn' && !snap.forced && !auto && cur && (
-                      <>
-                        <Hand className="w-3.5 h-3.5" aria-hidden />
-                        {nameOf(cur)} 대신 눌러도 됩니다 · 시간이 지나면 자동 선택
-                      </>
-                    )}
-                  </p>
-                </div>
-              </>
+            {call && n > 1 && (
+              <StageCall id={call.id} tone={call.tone}>
+                {call.icon}
+                {call.text}
+              </StageCall>
             )}
-
-            <div ref={flashRef} className="absolute inset-0 opacity-0 pointer-events-none z-20" />
-            {found && snap.phase === 'reveal' && !finalOn && (
-              <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none" aria-hidden>
-                <div
-                  key={`stamp-${snap.round}`}
-                  className={`animate-pop-in -rotate-6 px-5 py-2 rounded-2xl text-5xl sm:text-7xl font-black shadow-xl border-4 border-white ${
-                    isSafe ? 'bg-amber-400 text-amber-950' : 'bg-lime-600 text-white'
-                  }`}
-                >
-                  {isSafe ? '통과!' : '꽝!'}
-                </div>
-              </div>
+            {finalIntro && (
+              <StageCard
+                at="top"
+                title={
+                  <>
+                    <Sparkles aria-hidden />
+                    마지막 {cupsWord(m)}!
+                    <Sparkles aria-hidden />
+                  </>
+                }
+                // on a phone two more lines would cover the finalists: the line at the bottom says it
+                sub={tall ? undefined : finalCaption}
+              />
+            )}
+            {n > 1 && !(finalIntro && !tall) && !locked && (
+              <StageCall id={finalOn ? 'final' : `g${snap.round}`} at="bottom">
+                <span className="max-sm:text-[13px] whitespace-normal text-center leading-tight break-keep">
+                  {finalOn ? finalCaption : `컵 ${m}개 중 ${mission.name} 1개 · ${mission.goal}`}
+                </span>
+              </StageCall>
+            )}
+            {calledOut && (
+              <StageCard
+                at="bottom"
+                tone={n > 1 ? 'pay' : 'win'}
+                title={
+                  <>
+                    {n > 1 ? <HandCoins aria-hidden /> : <Crown aria-hidden />}
+                    <span className={`break-keep ${band > 1 ? 'text-[0.72em]' : 'max-sm:text-[0.8em]'}`}>
+                      {snap.lasts.map(nameOf).join(' · ')}{' '}
+                      {n > 1 ? `${band > 1 ? bandLabel : rankLabel(target)} 당첨` : '1등'}
+                    </span>
+                  </>
+                }
+                sub={n > 1 ? undefined : '혼자라 컵 없이 1등입니다'}
+              />
             )}
           </div>
         </div>
-
-        <ol
-          className={`w-full md:w-60 shrink-0 bg-white/95 rounded-2xl border border-amber-200 p-2 grid grid-cols-2 md:grid-cols-1 gap-1 content-start transition-opacity duration-500 motion-reduce:transition-none ${
-            finalOn && !lockedId ? 'opacity-40' : ''
-          }`}
-          aria-label="실시간 순위"
-        >
-          {rows.map((p) => {
-            const id = p.participant.id;
-            const ex = snap.exits[id];
-            const isLocked = lockedId === id;
-            const isCur = !ex && id === cur && (finalOn ? snap.phase === 'turn' : picking);
-            const status = isLocked
-              ? { text: '당첨', cls: 'text-rose-600', icon: <HandCoins className="w-3 h-3" aria-hidden /> }
-              : ex?.kind === 'safe'
-                ? { text: '통과', cls: 'text-emerald-700', icon: <Ticket className="w-3 h-3" aria-hidden /> }
-                : ex?.kind === 'out'
-                  ? { text: '탈락', cls: 'text-slate-400', icon: <Skull className="w-3 h-3" aria-hidden /> }
-                  : isCur
-                    ? { text: '차례', cls: 'text-amber-700', icon: null }
-                    : { text: '대기', cls: 'text-slate-500', icon: null };
-            const dim = ex?.kind === 'out';
-            return (
-              <li
-                key={id}
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-xl text-xs transition-colors ${
-                  isLocked
-                    ? 'bg-rose-100 ring-1 ring-rose-400'
-                    : ex?.kind === 'safe'
-                      ? 'bg-amber-50'
-                      : dim
-                        ? 'bg-slate-100'
-                        : isCur
-                          ? 'bg-amber-100'
-                          : 'bg-white'
-                }`}
-              >
-                <span
-                  className={`w-7 text-center font-black tabular-nums ${isLocked ? 'text-rose-600' : ex ? 'text-slate-700' : 'text-slate-300'}`}
-                >
-                  {ex ? `${ex.rank}등` : '–'}
-                </span>
-                <span aria-hidden className={dim ? 'grayscale opacity-50' : ''}>
-                  {emojiOf(p.participant)}
-                </span>
-                <span className={`font-bold truncate flex-1 ${dim ? 'text-slate-400' : 'text-slate-800'}`}>
-                  {p.participant.name}
-                </span>
-                <span className={`shrink-0 flex items-center gap-0.5 text-[11px] font-bold ${status.cls}`}>
-                  {status.icon}
-                  {status.text}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      </StageLayout>
       <p className="sr-only" aria-live="polite">
         {live}
       </p>

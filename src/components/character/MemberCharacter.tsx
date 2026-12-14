@@ -93,39 +93,44 @@ interface CharacterSpriteProps {
   className?: string;
 }
 
-/** Snack sprite tinted by a member color, for previews and pickers where there is no participant yet. */
-export const CharacterSprite: React.FC<CharacterSpriteProps> = ({
-  character,
-  color,
-  accessory = 'none',
-  mood = 'normal',
-  isRunning = false,
-  crown = false,
-  className = 'w-full h-full',
-}) => {
-  const sn = CAST[character] as Snack | undefined;
-  const { solid, soft, ink } = colorOf({ color });
-  return (
-    <div className={`relative ${className}`}>
-      {sn ? (
-        <Sprite
-          sn={sn}
-          gear={{ solid, soft, ink }}
-          running={isRunning}
-          mood={mood}
-          accessory={accessory}
-          crown={crown}
-        />
-      ) : (
-        <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
-          <text x="50" y="54" textAnchor="middle" dominantBaseline="middle" fontSize="72">
-            {characterOf({ character }).emoji}
-          </text>
-        </svg>
-      )}
-    </div>
-  );
-};
+/**
+ * Snack sprite tinted by a member color, for previews and pickers where there is no participant yet. Memoized: a game
+ * re-renders ten times a second for its clock, and the SVG is the dear part.
+ */
+export const CharacterSprite: React.FC<CharacterSpriteProps> = React.memo(
+  ({
+    character,
+    color,
+    accessory = 'none',
+    mood = 'normal',
+    isRunning = false,
+    crown = false,
+    className = 'w-full h-full',
+  }) => {
+    const sn = CAST[character] as Snack | undefined;
+    const { solid, soft, ink } = colorOf({ color });
+    return (
+      <div className={`relative ${className}`}>
+        {sn ? (
+          <Sprite
+            sn={sn}
+            gear={{ solid, soft, ink }}
+            running={isRunning}
+            mood={mood}
+            accessory={accessory}
+            crown={crown}
+          />
+        ) : (
+          <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
+            <text x="50" y="54" textAnchor="middle" dominantBaseline="middle" fontSize="72">
+              {characterOf({ character }).emoji}
+            </text>
+          </svg>
+        )}
+      </div>
+    );
+  },
+);
 
 interface MemberCharacterProps {
   participant: Participant;

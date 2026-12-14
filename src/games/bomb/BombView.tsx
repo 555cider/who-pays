@@ -1,133 +1,92 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Bomb, Crown, DoorOpen, Skull, Users } from 'lucide-react';
-import { GameViewProps, Participant } from '../../types';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRight, Bomb, Crown } from 'lucide-react';
+import { GameViewProps } from '../../types';
 import { MemberCharacter } from '../../components/character/MemberCharacter';
 import { DangerPill, GameShell, useCountdown, useTimers } from '../shared/GameShell';
-import { celebrate, useElementWidth, useFastToggle, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
-import { BRINK, BombEvent, BombGame, DUEL_INTRO, RoundKind } from './engine';
+import { celebrate, useElementSize, useFastToggle, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
+import { StageBoard, StageCall, StageCard, StageLayout, type StageRow, type StageTone } from '../stage/Stage';
+import { HORIZON } from '../stage/StageBackdrop';
+import { BRINK, BombEvent, BombGame } from './engine';
+import { MIDDLE_ROWS, backSpot, middleOf, nearestTurn, rimAt, sceneOf, seatSpots, type Spot } from './layout';
+import { Blast, BombArt, FuseRope, Platform, Soot, ropeOf, type RopeEls } from './props';
 import { meta } from './meta';
+import { moveLayer } from '../stage/layer';
 import { bombSfx } from './sfx';
-import { emojiOf } from '../../data/roster';
-import { rankWord } from '../../data/betItems';
+import { colorOf } from '../../data/roster';
+import { groupWord } from '../../data/betItems';
 import { sound } from '../../utils/sound';
+import { setBgmFinal, startBgm, stopBgm } from '../../utils/bgm';
 import { prefersReducedMotion } from '../../utils/motion';
+import { gameNow } from '../../utils/pause';
 
-/** Seat ring radius as a share of the board width */
-const SEAT_R = 0.4;
-/** Where the bomb rests on the table between hops */
-const REST = { x: 0.5, y: 0.35 };
-/** Delay from the decision to the result screen (ms) */
+/** Delay from the last blast to the result screen (ms) */
 const RESULT_DELAY = 3200;
-
-function seatPoint(seat: number, n: number, r: number) {
-  const a = -Math.PI / 2 + (seat / Math.max(1, n)) * Math.PI * 2;
-  return { x: 0.5 + Math.cos(a) * r, y: 0.5 + Math.sin(a) * r };
-}
-
-/** 💥 at a seat. `big` = the deciding blast: slow swell, then burst (slow motion). */
-const Boom: React.FC<{ x: number; y: number; big?: boolean }> = ({ x, y, big }) => {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const reduce = prefersReducedMotion();
-    const T = 'translate(-50%, -50%)';
-    const frames: Keyframe[] = reduce
-      ? [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }]
-      : big
-        ? [
-            { opacity: 0, transform: `${T} scale(0.2) rotate(-25deg)` },
-            { opacity: 1, transform: `${T} scale(0.8) rotate(-8deg)`, offset: 0.35 },
-            { opacity: 1, transform: `${T} scale(1.9) rotate(6deg)`, offset: 0.5 },
-            { opacity: 1, transform: `${T} scale(1.6) rotate(0deg)`, offset: 0.8 },
-            { opacity: 0, transform: `${T} scale(2.2) rotate(0deg)` },
-          ]
-        : [
-            { opacity: 0, transform: `${T} scale(0.3) rotate(-20deg)` },
-            { opacity: 1, transform: `${T} scale(1.25) rotate(8deg)`, offset: 0.18 },
-            { opacity: 1, transform: `${T} scale(1) rotate(0deg)`, offset: 0.6 },
-            { opacity: 0, transform: `${T} scale(1.4) rotate(0deg)` },
-          ];
-    const anim = ref.current?.animate(frames, {
-      duration: big ? 2400 : 1100,
-      easing: big ? 'cubic-bezier(.2,.7,.2,1)' : 'ease-out',
-      fill: 'forwards',
-    });
-    return () => anim?.cancel();
-  }, [big]);
-  return (
-    <div
-      ref={ref}
-      className={`absolute z-40 pointer-events-none leading-none ${big ? 'text-7xl sm:text-9xl' : 'text-6xl sm:text-8xl'}`}
-      style={{ left: `${x * 100}%`, top: `${y * 100}%`, transform: 'translate(-50%, -50%)', opacity: 0 }}
-      aria-hidden
-    >
-      💥
-    </div>
-  );
-};
-
-/** Character that just escaped: runs outward from the table, then rests a little outside its seat */
-const Escapee: React.FC<{ participant: Participant; size: 'sm' | 'md' | 'lg'; dx: number; dy: number }> = ({
-  participant,
-  size,
-  dx,
-  dy,
-}) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const [running, setRunning] = useState(() => !prefersReducedMotion());
-  useEffect(() => {
-    const reduce = prefersReducedMotion();
-    const stop = setTimeout(() => setRunning(false), 900);
-    const anim = reduce
-      ? undefined
-      : ref.current?.animate(
-          [
-            { transform: 'translate(0, 0) scale(1)', opacity: 1 },
-            { transform: `translate(${dx * 1.8}px, ${dy * 1.8}px) scale(0.9)`, opacity: 0.9, offset: 0.55 },
-            { transform: `translate(${dx}px, ${dy}px) scale(0.92)`, opacity: 0.7 },
-          ],
-          { duration: 900, easing: 'ease-out' },
-        );
-    return () => {
-      clearTimeout(stop);
-      anim?.cancel();
-    };
-  }, [dx, dy]);
-  return (
-    <div ref={ref} style={{ transform: `translate(${dx}px, ${dy}px) scale(0.92)`, opacity: 0.7 }}>
-      <MemberCharacter participant={participant} size={size} isRunning={running} showDust={running} mood="happy" />
-    </div>
-  );
-};
-
-interface ExitInfo {
-  rank: number;
-  exit: 'out' | 'safe' | 'target';
-}
+/** The card naming the payer waits for the blast to clear (ms) */
+const REVEAL_DELAY = 750;
+/** Sparks trailing a flying bomb */
+const TRAIL = 7;
+/** Steps the bomb's face, fuse and color are redrawn in */
+const HEAT_STEPS = 12;
+/** Heat from which the stage turns tense: the fuse can run out any moment after a little more */
+const TENSE = 0.75;
+/** Bomb box in the hands, as a share of the holder's sprite */
+const IN_HAND = 0.8;
+/** Largest bomb in the hands, against its size on the mat */
+const MOST_IN_HAND = 1.15;
+/** Shell radius as a share of the bomb box (BombArt: r 37 of 100) */
+const SHELL = 0.37;
+/** Seconds a throw's path stays on the stage after the catch */
+const ARC_FADE = 1.1;
+/** How far the holder's sprite swells: holding, and at the end of the brink */
+const HOLD_GROW = 1.06;
+const BRINK_GROW = 0.2;
+/** How much the bomb swells as the fuse burns down, and more in the brink (see `growNow`) */
+const HOT_GROW = 0.15;
+const BRINK_SWELL = 0.55;
 
 interface Snapshot {
   round: number;
-  kind: RoundKind;
   holder: string;
   alive: number;
-  out: Record<string, ExitInfo>;
-  /** Latest non-final leave, for the centre caption */
-  last?: { id: string; rank: number; kind: 'out' | 'safe' };
-  /** Duel fuse ran out on this player */
+  /** Blown up so far: id → rank */
+  blown: Record<string, number>;
+  /** Blown up before the last round, in order: they leave the platform */
+  left: string[];
+  /** Latest throw of this round; count = throws so far */
+  pass?: { from: string; to: string; count: number };
+  /** Latest blast, for the words on the mat between rounds */
+  last?: { id: string; rank: number };
+  /** The fuse ran out on this player */
   brinkHolder: string;
-  /** The last two (spotlight) */
-  duel: string[];
-  targetId: string;
-  boom?: { id: string; key: number; big: boolean };
+  /** Everyone blown up (set at the end) */
+  targetIds: string[];
+  /** Every rank, at the end */
+  ranks: Record<string, number>;
+  boom?: { at: { id: string; x: number; y: number }[]; size: number; key: number };
 }
 
-interface Caption {
-  icon: React.ReactNode;
-  title: string;
-  sub: string;
-  tone: 'idle' | 'safe' | 'out' | 'duel' | 'target' | 'crown';
+/** Where a player is drawn: on the way from `from` to `to` since `t0` */
+interface Actor extends Spot {
+  from: Spot;
+  to: Spot;
+  t0: number;
+  dur: number;
+  /** Height of the jump (px) */
+  hop: number;
+  /** Turns in the air (degrees) */
+  spin: number;
+  away: boolean;
 }
 
-export const BombView: React.FC<GameViewProps> = ({ participants, targetRank, onFinish, onCancel }) => {
+interface ActorEls {
+  wrap: HTMLDivElement | null;
+  body: HTMLDivElement | null;
+  tag: HTMLSpanElement | null;
+  /** Half the name tag's width, measured when it changes */
+  half: number;
+}
+
+export const BombView: React.FC<GameViewProps> = ({ participants, targetRank, targetCount, onFinish, onCancel }) => {
   const { count, started } = useCountdown();
   const later = useTimers();
   const { fast, fastRef, toggleFast } = useFastToggle();
@@ -137,36 +96,62 @@ export const BombView: React.FC<GameViewProps> = ({ participants, targetRank, on
 
   const n = participants.length;
   const gameRef = useRef<BombGame | null>(null);
-  if (!gameRef.current) gameRef.current = new BombGame(participants, targetRank);
+  if (!gameRef.current) gameRef.current = new BombGame(participants, targetRank, undefined, targetCount);
   const game = gameRef.current;
-  const target = game.targetRank;
-  const targetLabel = rankWord(target, n);
-  const seatOf = useRef(new Map(game.players.map((p) => [p.participant.id, p.seat]))).current;
+  /** 당첨 인원 = rounds, a bomb each */
+  const band = game.targetCount;
+  const targetLabel = groupWord(n - band + 1, band, n);
 
   const [snap, setSnap] = useState<Snapshot>({
     round: 0,
-    kind: 'blast',
     holder: '',
     alive: n,
-    out: {},
+    blown: {},
+    left: [],
     brinkHolder: '',
-    duel: n === 2 ? participants.map((p) => p.id) : [],
-    targetId: '',
+    targetIds: [],
+    ranks: {},
   });
-  const [elapsed, setElapsed] = useState(0);
+  const [, setTick] = useState(0);
   const [live, setLive] = useState('');
-  const holdRRef = useRef(0.3);
+  const [revealed, setRevealed] = useState(false);
 
-  const boardRef = useRef<HTMLDivElement>(null);
+  const fieldRef = useRef<HTMLDivElement>(null);
   const shakeRef = useRef<HTMLDivElement>(null);
   const flashRef = useRef<HTMLDivElement>(null);
-  const pulseRef = useRef<HTMLDivElement>(null);
+  const lampRef = useRef<HTMLDivElement>(null);
+  const heatRef = useRef<HTMLDivElement>(null);
+  const ringRef = useRef<HTMLDivElement>(null);
   const bombRef = useRef<HTMLDivElement>(null);
-  const sparkRef = useRef<HTMLSpanElement>(null);
-  const ticketRef = useRef<HTMLDivElement>(null);
+  const flipRef = useRef<HTMLDivElement>(null);
+  const glowRef = useRef<HTMLDivElement>(null);
+  const flameRef = useRef<HTMLDivElement>(null);
+  const trailEls = useRef<(HTMLDivElement | null)[]>([]);
+  const arcRef = useRef<SVGGElement>(null);
+  const passRef = useRef<HTMLDivElement>(null);
+  const ropeEls = useRef<RopeEls>({ cover: null, inner: null, spark: null, flame: null }).current;
+  const actorEls = useRef(new Map<string, ActorEls>()).current;
+  const actors = useRef(new Map<string, Actor>()).current;
 
   const [reducedMotion] = useState(prefersReducedMotion);
-  const boardW = useElementWidth(boardRef, 360);
+  const size = useElementSize(fieldRef, { w: 360, h: 400 });
+  /** Where the backdrop's ground starts, in field pixels */
+  const [horizon, setHorizon] = useState(120);
+  useLayoutEffect(() => {
+    const field = fieldRef.current;
+    const stage = field?.closest('.game-stage');
+    if (!field || !stage) return;
+    const box = stage.getBoundingClientRect();
+    setHorizon(box.top + box.height * HORIZON - field.getBoundingClientRect().top);
+  }, [size.w, size.h]);
+  const scene = useMemo(() => sceneOf(size.w, size.h, horizon), [size.w, size.h, horizon]);
+  const sceneRef = useLatest(scene);
+  /** Sprites are laid out near their largest size and scaled down, so they stay sharp */
+  const baseS = Math.round(size.h * 0.4);
+  const baseRef = useLatest(baseS);
+  /** The bomb's box resting on the mat; in the hands it is scaled to the holder */
+  const bombW = Math.round(scene.ry * 0.72);
+  const bombWRef = useLatest(bombW);
 
   /** Frame-loop state that lives across renders */
   const loop = useRef({
@@ -177,16 +162,28 @@ export const BombView: React.FC<GameViewProps> = ({ participants, targetRank, on
     beatAcc: 0,
     boomKey: 0,
     stopDrum: null as (() => void) | null,
+    lastBeat: -1e9,
+    /** The music's last part is cued once, when the last bomb turns hot */
+    finalCue: false,
+    /** Bomb's drawn place and scale, eased between the mat and the hands */
+    bomb: { x: 0, y: 0, k: 1, set: false },
+    trail: [] as { x: number; y: number }[],
+    trailAt: 0,
+    /** The side each holder keeps the bomb on (1 = right): the side it came from, so a catch never crosses the face */
+    sides: new Map<string, number>(),
+    /** A throw's path is on the stage */
+    arcOn: false,
   }).current;
 
-  // Two players start straight in the duel intro
+  // The music starts once the GO overlay is gone, unless the round is already over (one player: it ends at GO)
   useEffect(() => {
-    if (started && n === 2) bombSfx.duelSting();
-  }, [started, n]);
+    if (count === -1 && !loop.done) startBgm('bomb');
+  }, [count, loop]);
 
-  // Leaving the screen cuts the drumroll and every delayed note
+  // Leaving the screen (경기 중단 too) cuts the music, the drumroll and every delayed note
   useEffect(
     () => () => {
+      stopBgm();
       loop.stopDrum?.();
       bombSfx.cancel();
     },
@@ -200,634 +197,805 @@ export const BombView: React.FC<GameViewProps> = ({ participants, targetRank, on
     void el.offsetWidth;
     el.classList.add('animate-shake');
   };
-  const flash = (big: boolean) => {
+  const flash = () => {
     flashRef.current?.animate(
-      big
-        ? [
-            { opacity: 0, background: '#ffffff' },
-            { opacity: reducedMotion ? 0.4 : 0.95, background: '#ffffff', offset: 0.15 },
-            { opacity: 0, background: '#fed7aa' },
-          ]
-        : [{ opacity: reducedMotion ? 0.35 : 0.85 }, { opacity: 0 }],
-      { duration: big ? 1200 : 450, easing: 'ease-out' },
+      [{ opacity: reducedMotion ? 0.4 : 1 }, { opacity: reducedMotion ? 0.4 : 0.85, offset: 0.15 }, { opacity: 0 }],
+      { duration: 900, easing: 'ease-out' },
     );
+  };
+  /** Where a blast goes off: at the bomb as drawn right now */
+  const blastAt = (id: string, final: boolean): Snapshot['boom'] => {
+    const a = actors.get(id);
+    const b = loop.bomb;
+    const x = a ? (a.x + b.x) / 2 : size.w / 2;
+    const y = a ? (a.y - a.s * 0.5 + b.y) / 2 : size.h / 2;
+    loop.boomKey++;
+    return { at: [{ id, x, y }], size: size.h * (final ? 0.46 : 0.38), key: loop.boomKey };
   };
 
   const handle = (e: BombEvent) => {
     if (e.type === 'round') {
       loop.bombGone = false;
       loop.beatAcc = 0;
-      if (e.kind === 'duel') setLive('마지막 두 명, 폭탄이 두 사람 사이를 오갑니다');
-      else if (e.kind === 'escape') setLive(`탈출권 룰렛, 남은 ${e.alive}명`);
-      else setLive(`폭탄 돌리기, 남은 ${e.alive}명`);
-      setSnap((s) => ({ ...s, holder: e.holder, round: e.round, kind: e.kind, alive: e.alive, last: undefined }));
+      setLive(band > 1 ? `${e.round}번째 폭탄, 남은 ${e.alive}명` : `폭탄 돌리기, 남은 ${e.alive}명`);
+      loop.sides.clear();
+      loop.arcOn = false;
+      setSnap((s) => ({ ...s, holder: e.holder, round: e.round, alive: e.alive, last: undefined, pass: undefined }));
     } else if (e.type === 'hop') {
-      if (game.kind === 'escape') bombSfx.ticketHop(e.burn);
-      else bombSfx.bombHop(e.burn);
-      setSnap((s) => ({ ...s, holder: e.to }));
+      bombSfx.bombHop(e.heat);
+      throwArc(e.from, e.to);
+      setSnap((s) => ({ ...s, holder: e.to, pass: { from: e.from, to: e.to, count: (s.pass?.count ?? 0) + 1 } }));
     } else if (e.type === 'brink') {
       loop.stopDrum = sound.playDrumroll(BRINK / (fastRef.current ? 2 : 1));
-      setLive(`폭탄이 ${nameOf(e.holder)} 손에서 멈췄습니다`);
+      setLive(`${nameOf(e.holder)} 손에서 터지기 직전`);
       setSnap((s) => ({ ...s, brinkHolder: e.holder }));
-    } else if (e.type === 'leave') {
-      if (e.kind === 'out') {
-        // final = the duel blast of a 1등 bet: the deciding moment gets the big slow-motion blast
-        loop.bombGone = true;
-        if (e.final) bombSfx.bigBlast();
-        else bombSfx.blast();
-        shake();
-        flash(e.final);
-        if (e.final) later(shake, 700);
-        loop.boomKey++;
-        setLive(`${nameOf(e.id)} 펑, ${e.rank}등 탈락`);
-      } else {
-        bombSfx.ding();
-        setLive((prev) =>
-          e.final && prev ? `${nameOf(e.id)} 탈출, ${e.rank}등. ${prev}` : `${nameOf(e.id)} 탈출, ${e.rank}등`,
-        );
-      }
-      const nowAlive = game.alive.length;
-      if (!e.final && nowAlive === 2) later(() => bombSfx.duelSting(), 950 / (fastRef.current ? 2 : 1));
-      setSnap((s) => ({
-        ...s,
-        holder: e.final ? s.holder : '',
-        alive: nowAlive,
-        out: { ...s.out, [e.id]: { rank: e.rank, exit: e.kind } },
-        last: e.final ? s.last : { id: e.id, rank: e.rank, kind: e.kind },
-        duel: !e.final && nowAlive === 2 ? game.alive.map((p) => p.participant.id) : s.duel,
-        boom: e.kind === 'out' ? { id: e.id, key: loop.boomKey, big: e.final } : s.boom,
-      }));
-    } else if (e.type === 'finish') {
-      loop.done = true;
+    } else if (e.type === 'blast') {
+      const boom = blastAt(e.id, e.final);
+      loop.bombGone = true;
       loop.stopDrum?.();
-      const name = nameOf(e.target);
-      if (e.blast) {
-        loop.bombGone = true;
-        bombSfx.bigBlast();
-        shake();
-        flash(true);
-        loop.boomKey++;
-        later(shake, 700);
-        later(() => bombSfx.blast(), 650);
-        setLive(`${name} 펑, ${targetLabel} 당첨`);
-      } else {
-        setLive((prev) => (n > 1 && prev ? `${prev}. ${name} ${target}등 당첨` : `${name} ${target}등 당첨`));
-      }
+      if (e.final) bombSfx.bigBlast();
+      else bombSfx.blast();
+      shake();
+      flash();
+      later(shake, 700);
+      setLive(`${nameOf(e.id)} 펑, 당첨`);
       setSnap((s) => ({
         ...s,
         holder: '',
         brinkHolder: '',
-        alive: 0,
-        targetId: e.target,
-        out: { ...s.out, [e.target]: { rank: e.rank, exit: 'target' } },
-        boom: e.blast ? { id: e.target, key: loop.boomKey, big: true } : s.boom,
+        alive: game.alive.length,
+        blown: { ...s.blown, [e.id]: e.rank },
+        // the last one blown stays where it went off
+        left: e.final ? s.left : [...s.left, e.id],
+        last: { id: e.id, rank: e.rank },
+        boom,
       }));
+    } else if (e.type === 'finish') {
+      loop.done = true;
+      loop.stopDrum?.();
+      stopBgm();
+      if (n > 1) later(() => bombSfx.blast(), 650);
+      const name = e.targets.map(nameOf).join(', ');
+      setLive(n > 1 ? `${name} ${targetLabel} 당첨` : `${name} 당첨`);
+      const ranks = Object.fromEntries(game.players.map((p) => [p.participant.id, p.rank ?? 0]));
+      setSnap((s) => ({ ...s, holder: '', brinkHolder: '', alive: 0, targetIds: e.targets, ranks }));
+      later(() => setRevealed(true), n > 1 ? REVEAL_DELAY : 100);
       later(() => celebrate({ particles: 110 }), n > 1 ? 1300 : 300);
       later(() => onFinishRef.current(game.results()), RESULT_DELAY);
     }
-  };
-
-  const pulse = (burn: number) => {
-    const el = pulseRef.current;
-    if (!el) return;
-    el.animate([{ opacity: 0.25 + burn * 0.5 }, { opacity: 0.1 }], { duration: 420, easing: 'ease-out' });
   };
 
   useGameLoop((dt, ts) => {
     if (startedRef.current && !loop.done) {
       const step = dt * (fastRef.current ? 2 : 1);
       for (const e of game.update(step)) handle(e);
-      // Heartbeat speeds up as the duel fuse burns
-      if (!loop.done && game.phase === 'fuse' && game.kind === 'duel') {
-        loop.beatAcc += step;
-        const every = 0.78 - 0.4 * game.burn;
-        if (loop.beatAcc >= every) {
-          loop.beatAcc = 0;
-          bombSfx.heartbeat(game.burn);
-          if (!reducedMotion) pulse(game.burn);
+      if (!loop.done && game.phase === 'fuse') {
+        const heat = game.heat;
+        if (game.isFinalRound && heat >= TENSE && !loop.finalCue) {
+          loop.finalCue = true;
+          setBgmFinal(); // the music's 마지막 구간
+        }
+        // Heartbeat once the fuse is half gone, faster as it burns
+        if (heat >= 0.4) {
+          loop.beatAcc += step;
+          if (loop.beatAcc >= 0.78 - 0.4 * heat) {
+            loop.beatAcc = 0;
+            bombSfx.heartbeat(heat);
+            loop.lastBeat = ts;
+          }
         }
       }
       if (ts - loop.lastUi > 100 || loop.done) {
         loop.lastUi = ts;
-        setElapsed(game.elapsed);
+        setTick((t) => t + 1);
       }
     }
-    draw(ts, game, startedRef.current, reducedMotion, loop.bombGone);
+    draw(ts);
   }, true);
 
-  /** Point of a token flying from hopFrom to holder, with its arc lift and scale */
-  const flightPos = (gm: BombGame) => {
-    const hr = holdRRef.current;
-    const to = seatPoint(seatOf.get(gm.holder) ?? 0, n, hr);
-    const from = gm.hopFrom ? seatPoint(seatOf.get(gm.hopFrom) ?? 0, n, hr) : REST;
-    const t = gm.flightT;
-    const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-    const dist = Math.hypot(to.x - from.x, to.y - from.y);
-    const arc = Math.sin(Math.PI * t);
-    return {
-      x: from.x + (to.x - from.x) * e,
-      y: from.y + (to.y - from.y) * e - arc * (0.04 + dist * 0.22),
-      fly: arc * 0.35,
+  /** Still on the platform: everyone but the ones blown up before the last round */
+  const onTop = game.players.filter((p) => !snap.left.includes(p.participant.id));
+  const placeKey = snap.left.join();
+  /** The words and the big fuse in the middle, clear of everyone on the platform */
+  const middle = useMemo(
+    () =>
+      middleOf(
+        scene,
+        seatSpots(scene, onTop.length, false),
+        // the shell in the hands once the fuse is gone
+        (s) => bombW * Math.min(MOST_IN_HAND, (s * IN_HAND) / bombW) * (1 + HOT_GROW) * SHELL,
+      ),
+    [scene, onTop.length, bombW],
+  );
+  const rope = useMemo(() => ropeOf(middle.w, middle.u * MIDDLE_ROWS.rope), [middle]);
+  const ropeRef = useLatest(rope);
+  const placedFor = useRef<unknown>(null);
+  // Whoever is left spreads out and grows; the ones blown up fly off behind the platform
+  useLayoutEffect(() => {
+    const now = gameNow();
+    const jump = placedFor.current !== scene || reducedMotion;
+    placedFor.current = scene;
+    const speed = fastRef.current ? 2 : 1;
+    const go = (id: string, to: Spot, away: boolean) => {
+      const a = actors.get(id);
+      if (!a || jump) {
+        actors.set(id, { ...to, from: to, to, t0: now, dur: 1, hop: 0, spin: 0, away });
+        return;
+      }
+      if (a.to.x === to.x && a.to.y === to.y && a.to.s === to.s) return;
+      const leaving = away && !a.away;
+      a.from = { x: a.x, y: a.y, s: a.s };
+      a.to = to;
+      a.t0 = now;
+      a.dur = (leaving ? 1150 : 520) / speed;
+      a.hop = scene.h * (leaving ? 0.34 : 0.035);
+      a.spin = leaving ? (to.x < a.x ? -1 : 1) * 720 : 0;
+      a.away = away;
     };
+    const ids = onTop.map((p) => p.participant.id);
+    const spots = nearestTurn(
+      seatSpots(scene, ids.length, false),
+      ids.map((id) => actors.get(id)),
+    );
+    ids.forEach((id, i) => go(id, spots[i], false));
+    snap.left.forEach((id, i) => go(id, backSpot(scene, i, Math.max(1, band - 1)), true));
+    for (const els of actorEls.values()) els.half = (els.tag?.offsetWidth ?? 0) / 2;
+    draw(now);
+    // `placeKey` stands for who is where; `draw` reads refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene, placeKey]);
+
+  /**
+   * Where a player holds the bomb: beside the body, on the side towards the middle, so face and name stay clear.
+   * `grow` swells it past its size in the hands; `side` is the way its fuse points (away from the holder).
+   */
+  const handOf = (id: string, grow: number) => {
+    const a = actors.get(id);
+    const { cx, cy, ry } = sceneRef.current;
+    if (!a) return { x: cx, y: cy - ry * 0.46, k: 1, side: 1 };
+    const side = loop.sides.get(id) ?? (a.x > cx + 1 ? -1 : 1);
+    // a big holder (the last few) keeps it near its size on the mat, or it would take the middle
+    const k = Math.min(MOST_IN_HAND, (a.s * IN_HAND) / bombWRef.current) * grow;
+    const r = bombWRef.current * k * SHELL;
+    // clear of the body as drawn: it swells in the brink
+    const swell =
+      game.phase === 'brink' && game.holder === id ? 1 + BRINK_GROW * Math.min(1, game.brinkT * 2) : HOLD_GROW;
+    return { x: a.x + side * (a.s * swell * 0.44 + r), y: a.y - a.s * 0.36, k, side };
   };
 
-  const draw = (ts: number, gm: BombGame, isLive: boolean, reduceMotion: boolean, gone: boolean) => {
+  /** How much the bomb has swelled right now (as in draw) */
+  const growNow = () => 1 + game.heat * HOT_GROW + (game.phase === 'brink' ? game.brinkT * BRINK_SWELL : 0);
+
+  /**
+   * A throw from `from` to `to`: the catcher holds it on the side it comes from (unless the hot bomb would leave the
+   * field there), and the path it flies stays on the stage a moment.
+   */
+  const throwArc = (from: string, to: string) => {
+    const sc = sceneRef.current;
+    const a = actors.get(to);
+    const grow = growNow();
+    const start = handOf(from, grow);
+    if (a) {
+      let side = start.x < a.x ? -1 : 1;
+      const k = Math.min(MOST_IN_HAND, (a.s * IN_HAND) / bombWRef.current) * (1 + HOT_GROW);
+      const r = bombWRef.current * k * SHELL;
+      // the shell and the fuse sticking out past it
+      const far = a.x + side * (a.s * HOLD_GROW * 0.44 + r * 2.25);
+      if (far < 0 || far > sc.w) side = -side;
+      loop.sides.set(to, side);
+    }
+    const end = handOf(to, grow);
+    const g = arcRef.current;
+    loop.arcOn = !!g;
+    if (!g) return;
+    const lift = sc.ry * 0.22 + Math.hypot(end.x - start.x, end.y - start.y) * 0.3;
+    const pts: string[] = [];
+    // short of the hands at both ends: the bomb sits there
+    for (let i = 0; i <= 16; i++) {
+      const t = 0.1 + (i / 16) * 0.74;
+      const x = start.x + (end.x - start.x) * t;
+      const y = start.y + (end.y - start.y) * t - Math.sin(Math.PI * t) * lift;
+      pts.push(`${x.toFixed(1)} ${y.toFixed(1)}`);
+    }
+    const d = `M${pts.join('L')}`;
+    g.querySelectorAll('path').forEach((p) => p.setAttribute('d', d));
+  };
+
+  const draw = (ts: number) => {
+    const sc = sceneRef.current;
+    const isLive = startedRef.current;
+    const still = reducedMotion;
+    const playing = isLive && !!game.holder && (game.phase === 'fuse' || game.phase === 'brink');
+    const brink = game.phase === 'brink';
+    const heat = isLive && !loop.done ? game.heat : 0;
+
+    // players
+    const base = baseRef.current;
+    for (const { participant, blownIn } of game.players) {
+      const id = participant.id;
+      const a = actors.get(id);
+      const els = actorEls.get(id);
+      if (!a || !els?.wrap || !els.body) continue;
+      const t = Math.min(1, Math.max(0, (ts - a.t0) / a.dur));
+      const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      a.x = a.from.x + (a.to.x - a.from.x) * e;
+      a.y = a.from.y + (a.to.y - a.from.y) * e;
+      a.s = a.from.s + (a.to.s - a.from.s) * e;
+      const lift = t < 1 ? Math.sin(Math.PI * t) * a.hop : 0;
+      let turn = t < 1 ? a.spin * e : 0;
+      let k = a.s / base;
+      const ph = a.to.x * 0.037;
+      const holds = playing && game.holder === id;
+      if (holds && brink) k *= 1 + BRINK_GROW * Math.min(1, game.brinkT * 2);
+      if (!still && t >= 1 && !a.away && !loop.done && !blownIn) {
+        // the holder trembles harder as the fuse burns; the rest sway
+        turn = Math.sin(ts / (holds ? 55 : 420) + ph) * (holds ? 2.5 + heat * 4 : 2);
+        if (holds && !brink) k *= HOLD_GROW;
+      }
+      moveLayer(els.wrap, `translate3d(${a.x}px, ${a.y - lift}px, 0) scale(${k})`, k);
+      moveLayer(els.body, `rotate(${turn}deg)`, k);
+      const depth = 11 + Math.round(Math.min(1, Math.max(0, (a.y - sc.cy + sc.ry) / (2 * sc.ry))) * 8);
+      els.wrap.style.zIndex = String(a.away ? (t < 0.55 ? 21 : 5) : holds && brink ? 20 : depth);
+      if (els.tag) {
+        const tx = Math.max(els.half, Math.min(sc.w - els.half, a.x));
+        const ty = a.away ? Math.min(a.y - 2, rimAt(sc, a.x) - sc.tag) : a.y + sc.tag * 0.2;
+        moveLayer(els.tag, `translate3d(${tx}px, ${ty}px, 0) translateX(-50%)`);
+        // over the bomb: a name is never hidden by it
+        els.tag.style.zIndex = a.away ? '6' : '31';
+        els.tag.style.opacity = t < 1 && a.spin ? '0' : '1';
+      }
+    }
+
+    // light: redder as the fuse burns, flaring with the heartbeat
+    const beat = still ? 0.4 : Math.exp(-(ts - loop.lastBeat) / 170);
+    if (heatRef.current) {
+      const glow = loop.bombGone || loop.done ? 0 : Math.min(1, heat * 0.8 + (heat >= 0.4 ? beat * 0.25 : 0));
+      heatRef.current.style.opacity = String(glow);
+    }
+
+    // the bomb: in the holder's hands, flying between hands, or on the mat between rounds
+    const restAt = { x: sc.cx, y: sc.cy - sc.ry * 0.46, k: 1, side: 1 };
+    const grow = isLive && !loop.done ? growNow() : 1;
+    let at = restAt;
+    let arc = 0;
+    let spin = 0;
+    if (playing) {
+      const to = handOf(game.holder, grow);
+      const from = game.hopFrom ? handOf(game.hopFrom, grow) : restAt;
+      const t = game.flightT;
+      arc = t < 1 ? Math.sin(Math.PI * t) : 0;
+      const lift = arc * (sc.ry * 0.22 + Math.hypot(to.x - from.x, to.y - from.y) * 0.3);
+      at = {
+        x: from.x + (to.x - from.x) * t,
+        y: from.y + (to.y - from.y) * t - lift,
+        k: from.k + (to.k - from.k) * t,
+        // the fuse turns to point away from the new holder half way, hidden in a spin
+        side: t < 0.5 ? from.side : to.side,
+      };
+      spin = t < 1 ? t * 360 * (to.x < from.x ? -1 : 1) : 0;
+    }
+
+    // the spotlight finds the holder when the fuse runs out
+    const lamp = lampRef.current;
+    if (lamp) {
+      const a = brink && playing ? actors.get(game.holder) : undefined;
+      lamp.style.opacity = a ? String(Math.min(1, game.brinkT * 3) * (0.75 + 0.25 * beat)) : '0';
+      if (a) moveLayer(lamp, `translate3d(${a.x}px, 0, 0)`);
+    }
+
+    const ring = ringRef.current;
+    if (ring) {
+      const a = playing ? actors.get(game.holder) : undefined;
+      ring.style.opacity = a && arc < 0.5 ? '1' : '0';
+      if (a) moveLayer(ring, `translate3d(${a.x}px, ${a.y}px, 0) scale(${a.s / base})`, a.s / base);
+    }
+
     const bomb = bombRef.current;
-    const ticket = ticketRef.current;
-    if (!bomb || !ticket) return;
-    const hopping = isLive && gm.holder && (gm.phase === 'brink' || (gm.phase === 'fuse' && gm.kind !== 'escape'));
-    const bombVisible = !gone && !(isLive && gm.phase === 'done');
-    bomb.style.opacity = bombVisible ? '1' : '0';
-
-    // Ticket (escape rounds)
-    const ticketOn = isLive && gm.phase === 'fuse' && gm.kind === 'escape' && !!gm.holder;
-    ticket.style.opacity = ticketOn ? '1' : '0';
-    if (ticketOn) {
-      const p = flightPos(gm);
-      const bob = reduceMotion ? 0 : Math.sin(ts / 120) * 6;
-      ticket.style.left = `${p.x * 100}%`;
-      ticket.style.top = `${p.y * 100}%`;
-      ticket.style.transform = `translate(-50%, -50%) rotate(${bob}deg) scale(${1 + p.fly})`;
+    if (bomb) {
+      const shown = !loop.bombGone && !(isLive && game.phase === 'done');
+      bomb.style.opacity = shown ? '1' : '0';
+      if (glowRef.current) glowRef.current.style.opacity = shown ? String(isLive ? 0.35 + heat * 0.65 : 0.2) : '0';
+      if (shown) {
+        const b = loop.bomb;
+        // throws follow the arc exactly; only the way back to the mat is eased
+        const ease = playing || !b.set || still ? 1 : 0.14;
+        b.x += (at.x - b.x) * ease;
+        b.y += (at.y - b.y) * ease;
+        b.k += (at.k - b.k) * ease;
+        b.set = true;
+        const throb = still ? 0 : Math.sin(ts / (190 - heat * 110)) * (0.02 + heat * 0.035);
+        const shakeBy = still ? 0 : bombWRef.current * b.k * (brink ? 0.05 : heat * heat * 0.02);
+        const jx = (Math.random() - 0.5) * 2 * shakeBy;
+        const jy = (Math.random() - 0.5) * 2 * shakeBy;
+        const tilt = still ? 0 : Math.sin(ts / (260 - heat * 160)) * (4 + heat * 7) + spin;
+        const k = b.k * (1 + throb + arc * 0.12);
+        moveLayer(bomb, `translate3d(${b.x + jx}px, ${b.y + jy}px, 0) rotate(${tilt}deg) scale(${k})`, k);
+        // in the brink the swollen bomb is the climax: above the middle words (32)
+        bomb.style.zIndex = !playing ? '15' : brink ? '33' : '30';
+        if (flipRef.current) {
+          const flip = `scaleX(${at.side})`;
+          if (flipRef.current.style.transform !== flip) flipRef.current.style.transform = flip;
+        }
+        if (glowRef.current) moveLayer(glowRef.current, `translate3d(${b.x}px, ${b.y}px, 0) scale(${k})`, k);
+        if (flameRef.current && !still) {
+          const f = 0.8 + Math.random() * 0.5 + heat * 0.6 + (brink ? 0.4 : 0);
+          flameRef.current.style.transform = `translateZ(0) scale(${f}) rotate(${Math.random() * 90}deg)`;
+        }
+      }
     }
 
-    if (!bombVisible) return;
-    let x = REST.x;
-    let y = REST.y;
-    let fly = 0;
-    let burn: number;
-    if (hopping) {
-      const p = flightPos(gm);
-      x = p.x;
-      y = p.y;
-      fly = p.fly;
-      burn = gm.burn;
-    } else {
-      // Resting on the table: glows hotter as fewer players are left
-      burn = isLive && n > 1 ? Math.min(0.6, (1 - gm.alive.length / n) * 0.7) : 0;
+    // sparks behind the throw
+    const { trail } = loop;
+    const bx = loop.bomb.x;
+    const by = loop.bomb.y;
+    if (ts - loop.trailAt > 18) {
+      loop.trailAt = ts;
+      trail.unshift({ x: bx, y: by });
+      trail.length = Math.min(trail.length, TRAIL);
     }
-    const brink = gm.phase === 'brink';
-    const wobble = reduceMotion ? 0 : Math.sin(ts / (90 - burn * 55)) * (4 + burn * 16);
-    const jitter = reduceMotion ? 0 : brink ? 7 : burn * burn * 3;
-    const jx = jitter ? (Math.random() - 0.5) * jitter : 0;
-    const jy = jitter ? (Math.random() - 0.5) * jitter : 0;
-    const swell = brink && !reduceMotion ? 0.25 + Math.sin(ts / 60) * 0.08 + gm.brinkT * 0.5 : 0;
-    const scale = 1 + burn * 0.4 + fly + swell;
-    bomb.style.left = `${x * 100}%`;
-    bomb.style.top = `${y * 100}%`;
-    bomb.style.transform = `translate(-50%, -50%) translate(${jx}px, ${jy}px) rotate(${wobble}deg) scale(${scale})`;
-    const glow = isLive ? 6 + burn * 22 + (brink ? 18 : 0) : 0;
-    bomb.style.filter = `drop-shadow(0 0 ${glow}px rgba(244, 63, 94, ${0.25 + burn * 0.6}))`;
-    const spark = sparkRef.current;
-    if (spark) {
-      spark.style.opacity = isLive ? String(0.55 + Math.random() * 0.45) : '0';
-      spark.style.transform = `scale(${0.7 + Math.random() * 0.5 + burn * 0.6 + (brink ? 0.8 : 0)}) rotate(${Math.random() * 90}deg)`;
+    trailEls.current.forEach((el, i) => {
+      if (!el) return;
+      const p = trail[i];
+      const on = playing && !still && p && Math.hypot(p.x - bx, p.y - by) > sc.ry * 0.12;
+      el.style.opacity = on ? String(0.85 * (1 - i / TRAIL)) : '0';
+      if (on) moveLayer(el, `translate3d(${p.x}px, ${p.y}px, 0) scale(${1 - (i / TRAIL) * 0.75})`);
+    });
+
+    // the latest throw's path, fading after the catch
+    if (arcRef.current) {
+      const since = game.sinceHop - game.flight;
+      const op = playing && loop.arcOn ? 0.95 * Math.min(1, Math.max(0, 1 - since / ARC_FADE)) : 0;
+      arcRef.current.style.opacity = op.toFixed(3);
+    }
+
+    // the big fuse in the middle burns with the heat; once it is gone the spark at its end flares
+    const r = ropeRef.current;
+    const { cover, inner, spark, flame } = ropeEls;
+    if (cover && inner && spark) {
+      const lit = playing && !loop.bombGone;
+      const burnt = lit ? Math.min(1, heat) : 0;
+      const x = r.x0 + (r.x1 - r.x0) * burnt;
+      // the rope shows right of the spark only
+      const cut = burnt > 0 ? x : 0;
+      cover.style.transform = `translate3d(${cut}px, 0, 0)`;
+      inner.style.transform = `translate3d(${-cut}px, 0, 0)`;
+      const full = burnt >= 1;
+      spark.style.opacity = lit ? '1' : '0';
+      moveLayer(spark, `translate3d(${x}px, ${r.yAt(x)}px, 0) scale(${full ? 1.12 + beat * 0.18 : 1})`);
+      if (flame && lit && !still) {
+        const f = full ? 1.05 + Math.random() * 0.45 : 0.8 + Math.random() * 0.3;
+        flame.style.transform = `translateZ(0) scale(${f}) rotate(${Math.random() * 90}deg)`;
+      }
     }
   };
 
   // ---- derived UI ----
-  const phase = game.phase;
-  const inDuel = started && snap.duel.length === 2;
-  const spotlight = inDuel || (started && !!snap.targetId && n > 1);
-  const spotIds = snap.targetId ? [snap.targetId] : snap.duel;
+  const { phase } = game;
+  const decided = snap.targetIds.length > 0;
+  const brinkNow = !!snap.brinkHolder;
+  const heatNow = started && !decided ? game.heat : 0;
+  const hot = phase === 'fuse' && heatNow >= 1;
+  const holder = !decided && started ? snap.holder : '';
 
-  // Centre caption
-  let cap: Caption | null = null;
-  if (snap.targetId) {
-    const name = nameOf(snap.targetId);
-    cap =
-      target > 1
-        ? { icon: <Bomb className="w-full h-full" />, title: `${name} 펑!`, sub: `${targetLabel} 당첨`, tone: 'target' }
-        : {
-            icon: <Crown className="w-full h-full" />,
-            title: name,
-            sub: n > 1 ? '1등 당첨!' : '참가자 한 명 · 1등 당첨',
-            tone: 'crown',
-          };
-  } else if (!started) {
-    cap = null;
-  } else if (snap.brinkHolder) {
-    cap = {
-      icon: <Bomb className="w-full h-full" />,
-      title: '멈췄다!',
-      sub: `${nameOf(snap.brinkHolder)} 손에서…`,
-      tone: 'duel',
-    };
-  } else if (phase === 'pause' && snap.last && !(snap.alive === 2 && game.pauseRemaining <= DUEL_INTRO)) {
-    const name = nameOf(snap.last.id);
-    cap =
-      snap.last.kind === 'out'
-        ? {
-            icon: <Skull className="w-full h-full" />,
-            title: `${name} 펑!`,
-            sub: `${snap.last.rank}등 탈락`,
-            tone: 'out',
-          }
-        : {
-            icon: <DoorOpen className="w-full h-full" />,
-            title: `${name} 탈출!`,
-            sub: `탈출 ${snap.last.rank}등`,
-            tone: 'safe',
-          };
-  } else if (phase === 'pause' && snap.alive === 2) {
-    cap = {
-      icon: <Users className="w-full h-full" />,
-      title: '마지막 두 명!',
-      sub: snap.duel.map(nameOf).join(' vs '),
-      tone: 'duel',
-    };
-  } else if (phase === 'fuse' && snap.kind === 'duel') {
-    cap = {
-      icon: <Bomb className="w-full h-full" />,
-      title: `누가 ${targetLabel}?`,
-      sub: target > 1 ? '터지는 사람이 당첨' : '터지면 2등 · 남으면 1등 당첨',
-      tone: 'duel',
-    };
-  } else if (phase === 'fuse' && snap.kind === 'escape') {
-    cap = {
-      icon: <DoorOpen className="w-full h-full" />,
-      title: '탈출권 룰렛',
-      sub: `멈춘 사람이 탈출 ${game.nextRank}등`,
-      tone: 'safe',
-    };
-  } else if (phase === 'fuse') {
-    cap = {
-      icon: <Bomb className="w-full h-full" />,
-      title: '폭탄 돌리기',
-      sub: `터지면 ${game.nextRank}등 탈락`,
-      tone: 'out',
-    };
+  // The middle of the mat: the latest throw over the big fuse, or who just went off between rounds
+  const showMiddle = n > 1 && !decided;
+  const roundWord = band > 1 ? `${Math.max(1, snap.round)}번째 폭탄` : '';
+  let nthText = roundWord;
+  let pass: { from?: string; to: string } | null = null;
+  let title = '';
+  let under = '터질 때 쥔 사람이 당첨';
+  let tone: 'out' | 'hot' | 'plain' = 'plain';
+  if (phase === 'pause' && snap.last) {
+    const nextFinal = game.isFinalRound && game.pauseRemaining < 0.9;
+    [nthText, title, under, tone] = nextFinal
+      ? ['', '마지막 폭탄!', `남은 ${snap.alive}명 중 한 명`, 'hot']
+      : ['', `${nameOf(snap.last.id)} 펑!`, `${snap.last.rank}등 당첨`, 'out'];
+  } else if (holder) {
+    pass = snap.pass ? { from: nameOf(snap.pass.from), to: nameOf(holder) } : { to: nameOf(holder) };
+    const nth = snap.pass ? `${snap.pass.count}번째 전달` : '점화';
+    nthText = roundWord ? `${roundWord} · ${nth}` : nth;
+    if (brinkNow) under = '';
+    else if (hot) [under, tone] = ['언제든 터진다!', 'hot'];
+  } else {
+    title = roundWord || '누가 터질까?';
   }
-  const capTone: Record<Caption['tone'], { icon: string; title: string; sub: string }> = {
-    idle: { icon: 'text-amber-600', title: 'text-slate-900', sub: 'text-amber-700' },
-    safe: { icon: 'text-emerald-600', title: 'text-slate-900', sub: 'text-emerald-700' },
-    out: { icon: 'text-rose-500', title: 'text-slate-900', sub: 'text-rose-600' },
-    duel: { icon: 'text-rose-400', title: 'text-slate-900', sub: 'text-rose-200' },
-    target: { icon: 'text-rose-400', title: 'text-slate-900', sub: 'text-white bg-rose-600 rounded-full px-3' },
-    crown: { icon: 'text-amber-400', title: 'text-slate-900', sub: 'text-amber-950 bg-amber-400 rounded-full px-3' },
-  };
-  const onDark = spotlight;
+  const textMin = size.w >= 600 ? 16 : 11;
+  const { u } = middle;
+  const fit = (ems: number, most: number) => Math.max(textMin, Math.min(most, (middle.w * 0.96) / Math.max(1, ems)));
+  const emsOf = (text: string) => [...text].reduce((w, c) => w + (c > '~' ? 0.98 : 0.5), 0);
+  const passSize = pass
+    ? fit(emsOf(pass.from ?? '') + emsOf(pass.to) + (pass.from ? 1.5 : 1.2), u * 0.25)
+    : fit(emsOf(title), u * 0.25);
+  const rowH = (share: number, font: number) => Math.max(u * share, font * 1.2);
+  const countSize = fit(emsOf(nthText), u * 0.13);
+  const underSize = fit(emsOf(under), tone === 'hot' ? u * 0.2 : u * 0.13);
+  const passKey = snap.pass?.count ?? 0;
+  // each throw bumps the names (no fade: a still frame always reads them)
+  useEffect(() => {
+    if (!passKey || reducedMotion) return;
+    passRef.current?.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], {
+      duration: 220,
+      easing: 'ease-out',
+    });
+  }, [passKey, reducedMotion]);
 
-  // HUD danger pill — the bet rank is always the last one decided
+  // HUD: who has the bomb right now
   let danger: React.ReactNode = null;
-  if (snap.targetId) {
-    danger = <DangerPill locked label="당첨 확정:" name={nameOf(snap.targetId)} />;
-  } else if (snap.brinkHolder) {
-    danger = <DangerPill locked={false} pulse label="폭탄이 멈춘 곳:" name={nameOf(snap.brinkHolder)} />;
+  if (decided) {
+    danger = <DangerPill locked label="당첨 확정:" name={snap.targetIds.map(nameOf).join(', ')} />;
   } else if (started && n > 1) {
-    const duelNow = snap.alive === 2;
-    danger = (
-      <div
-        className={`flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap ${
-          duelNow ? 'bg-rose-600 text-white border-rose-700 animate-pulse' : 'bg-rose-50 text-rose-800 border-rose-200'
-        }`}
-      >
-        <Users className="w-3.5 h-3.5 shrink-0" aria-hidden />
-        <span>
-          {duelNow ? (
-            '마지막 두 명'
-          ) : (
-            <>
-              남은 <span className="font-black tabular-nums">{snap.alive}</span>명
-            </>
-          )}{' '}
-          중 한 명이 <span className="font-black">{targetLabel} 당첨</span>
-        </span>
+    danger = holder ? (
+      <div className="stage-chip" data-tone="pay">
+        <Bomb aria-hidden className="size-[1.1em]" />
+        폭탄
+        <span className="font-black">{nameOf(holder)}</span>
+      </div>
+    ) : (
+      <div className="stage-chip">
+        <Bomb aria-hidden className="size-[1.1em]" />
+        {band > 1 ? `폭탄 ${Math.min(band, snap.round + 1)}/${band}` : '폭탄 점화'}
       </div>
     );
   }
 
-  // Character size by board width and crowd: sm 40px, md 56px, lg 80px
-  const narrow = boardW < 440;
-  const charSize: 'sm' | 'md' | 'lg' = narrow ? (n > 8 ? 'sm' : 'md') : boardW >= 540 && n <= 8 ? 'lg' : 'md';
-  const charPx = charSize === 'sm' ? 40 : charSize === 'md' ? 56 : 80;
-  const seatW = charPx + (narrow ? 20 : 32);
-  holdRRef.current = SEAT_R - (charPx * 0.5 + (narrow ? 18 : 26)) / Math.max(1, boardW);
-  const runOut = narrow ? 8 : 14;
+  const heat = Math.round((brinkNow ? 1 : heatNow) * HEAT_STEPS) / HEAT_STEPS;
 
-  // live ranking: players still in first, then those out (best rank first)
-  const rows = [...game.players].sort((a, b) => {
-    const ra = snap.out[a.participant.id]?.rank ?? 0;
-    const rb = snap.out[b.participant.id]?.rank ?? 0;
-    if (!ra && !rb) return a.seat - b.seat;
-    if (!ra) return -1;
-    if (!rb) return 1;
-    return ra - rb;
-  });
+  // standings: those still in (seat order) and the ones blown up under them; at the end, every rank
+  const heldOf = new Map(game.players.map((p) => [p.participant.id, p.held]));
+  const boardRows: StageRow[] = [...game.players]
+    .sort((a, b) => {
+      const ra = (decided ? snap.ranks[a.participant.id] : snap.blown[a.participant.id]) ?? 0;
+      const rb = (decided ? snap.ranks[b.participant.id] : snap.blown[b.participant.id]) ?? 0;
+      if (!ra && !rb) return a.seat - b.seat;
+      if (!ra) return -1;
+      if (!rb) return 1;
+      return ra - rb;
+    })
+    .map(({ participant }) => {
+      const id = participant.id;
+      const rank = decided ? snap.ranks[id] : snap.blown[id];
+      const secs = `${(heldOf.get(id) ?? 0).toFixed(1)}초`;
+      let tone: StageTone = 'idle';
+      let status = secs;
+      let mood: StageRow['mood'];
+      if (snap.targetIds.includes(id)) [tone, status, mood] = ['pay', '당첨', 'dizzy'];
+      else if (decided) [tone, mood] = ['safe', 'happy'];
+      else if (snap.blown[id]) [tone, status, mood] = ['out', '펑', 'dizzy'];
+      else if (holder === id) [tone, status, mood] = ['pay', '폭탄', 'shock'];
+      // no live position: the survivors' order by held time says nothing about who goes off next
+      return { participant, rank: rank ? `${rank}등` : '', status, tone, mood };
+    });
 
-  const boomPt = snap.boom ? seatPoint(seatOf.get(snap.boom.id) ?? 0, n, SEAT_R) : null;
-  const holderTone = snap.kind === 'escape' && phase === 'fuse' ? 'ticket' : 'bomb';
+  /** Room for a name under those who left; otherwise their rank alone */
+  const backNames = size.w > 700;
+  const payers = snap.targetIds.map(nameOf).join(' · ');
 
   return (
     <GameShell
       game={meta}
+      mood={decided ? 'win' : brinkNow || (phase === 'fuse' && heatNow >= TENSE) ? 'tense' : 'calm'}
       count={count}
       goText="폭탄 점화!"
-      elapsed={elapsed}
-      remaining={{ left: snap.alive, total: n, label: '남은' }}
+      elapsed={game.elapsed}
+      remaining={{ left: decided ? n - snap.targetIds.length : snap.alive, total: n, label: '남은' }}
       fast={fast}
       onToggleFast={toggleFast}
+      music
       onCancel={onCancel}
       danger={danger}
     >
       <p className="sr-only" aria-live="polite">
         {live}
       </p>
-      <div className="flex flex-col md:flex-row gap-3 flex-1 items-center md:items-start md:justify-center">
-        <div ref={shakeRef} className="w-full max-w-[min(600px,calc(100vh-10rem))] min-w-0">
-          <div
-            ref={boardRef}
-            className="relative w-full aspect-square rounded-[2.5rem] border-2 border-amber-300/80 bg-amber-100/60 shadow-inner overflow-hidden"
-          >
-            {/* table */}
+      <StageLayout
+        phoneHeight={n > 8 ? 'min(112vw, 50dvh)' : 'min(112vw, 54dvh)'}
+        board={<StageBoard rows={boardRows} note={n > 1 && '쥔 시간이 짧을수록 높은 등수'} />}
+      >
+        <div ref={shakeRef} className="absolute inset-0">
+          <div ref={fieldRef} className="absolute inset-0">
+            {/* the spotlight on the holder when the fuse runs out; it flares with the heartbeat */}
             <div
-              className="absolute rounded-full bg-gradient-to-br from-amber-50 to-orange-100 border-4 border-amber-200/80 shadow-inner"
-              style={{ left: '20%', top: '20%', width: '60%', height: '60%' }}
-            />
-
-            {/* spotlight: dims everyone but the last two (then the one who took the bet rank) */}
-            <div
-              className={`absolute inset-0 z-[15] pointer-events-none bg-slate-950/65 transition-opacity duration-700 ${
-                spotlight ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-            {/* heartbeat vignette */}
-            <div
-              ref={pulseRef}
-              className={`absolute inset-0 z-[16] pointer-events-none rounded-[2.5rem] ${inDuel && !snap.targetId ? 'opacity-10' : 'opacity-0'}`}
-              style={{ boxShadow: 'inset 0 0 90px 30px rgba(225, 29, 72, 0.9)' }}
-            />
-
-            {/* centre caption */}
-            <div
-              className="absolute inset-0 z-[26] flex items-center justify-center pointer-events-none"
-              style={{ paddingTop: '16%' }}
+              ref={lampRef}
+              className="absolute left-0 pointer-events-none"
+              style={{ top: -size.h * 0.2, width: 0, height: 0, opacity: 0, zIndex: 9 }}
+              aria-hidden
             >
-              {cap && (
-                <div key={`${cap.title}|${cap.sub}`} className="text-center px-2 max-w-[46%] animate-pop-in">
-                  <div
-                    className={`mx-auto w-7 h-7 sm:w-10 sm:h-10 ${capTone[cap.tone].icon} ${
-                      cap.tone === 'duel' && !snap.brinkHolder ? 'animate-pulse' : ''
-                    }`}
-                    aria-hidden
-                  >
-                    {cap.icon}
-                  </div>
-                  <div
-                    className={`mt-1 text-base sm:text-2xl lg:text-3xl font-black leading-tight break-keep ${
-                      onDark ? 'text-white drop-shadow' : capTone[cap.tone].title
-                    }`}
-                  >
-                    {cap.title}
-                  </div>
-                  <div
-                    className={`mt-1 inline-block text-xs sm:text-base font-extrabold leading-6 break-keep ${
-                      onDark && (cap.tone === 'safe' || cap.tone === 'out' || cap.tone === 'idle')
-                        ? 'text-white/85'
-                        : capTone[cap.tone].sub
-                    }`}
-                  >
-                    {cap.sub}
-                  </div>
-                </div>
-              )}
+              <div
+                className="absolute"
+                style={{
+                  left: -scene.px * 0.55,
+                  width: scene.px * 1.1,
+                  height: scene.cy + scene.ry + size.h * 0.2,
+                  background: 'linear-gradient(rgba(255, 214, 140, 0.6), rgba(255, 190, 110, 0.08))',
+                  clipPath: 'polygon(42% 0, 58% 0, 100% 88%, 80% 100%, 20% 100%, 0 88%)',
+                }}
+              />
+            </div>
+            <Platform scene={scene} />
+            {/* the bomb's heat on the boards and the ground around them */}
+            <div
+              ref={heatRef}
+              className="absolute pointer-events-none will-change-[opacity]"
+              style={{
+                left: scene.cx - scene.px * 1.5,
+                top: scene.cy - scene.py * 1.7,
+                width: scene.px * 3,
+                height: scene.py * 3.4,
+                zIndex: 10,
+                opacity: 0,
+                background:
+                  'radial-gradient(closest-side, rgba(255, 92, 20, 0.8), rgba(225, 20, 40, 0.5) 55%, rgba(225, 20, 40, 0))',
+              }}
+              aria-hidden
+            />
+            {/* the bomb's own light, behind the players: their faces stay clear */}
+            <div ref={glowRef} className="absolute left-0 top-0 w-0 h-0" style={{ zIndex: 10 }} aria-hidden>
+              <div
+                className="absolute rounded-full"
+                style={{
+                  width: bombW * 2.4,
+                  height: bombW * 2.4,
+                  left: -bombW * 1.2,
+                  top: -bombW * 1.2,
+                  background: 'radial-gradient(closest-side, rgba(255, 150, 40, 0.9), rgba(255, 60, 30, 0))',
+                }}
+              />
+            </div>
+            {/* the latest throw's path, under the players: it never covers a face */}
+            <svg
+              className="absolute inset-0 w-full h-full overflow-visible pointer-events-none"
+              style={{ zIndex: 10 }}
+              aria-hidden
+            >
+              <defs>
+                <marker
+                  id="bomb-arc-head"
+                  viewBox="0 0 10 10"
+                  refX="5"
+                  refY="5"
+                  markerWidth="3.2"
+                  markerHeight="3.2"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M0 0 L10 5 L0 10 Z" fill="#FFC145" stroke="#3B0712" strokeWidth="1.2" />
+                </marker>
+              </defs>
+              <g ref={arcRef} style={{ opacity: 0 }}>
+                <path
+                  fill="none"
+                  stroke="#3B0712"
+                  strokeOpacity="0.55"
+                  strokeWidth={bombW * 0.11}
+                  strokeLinecap="round"
+                />
+                <path
+                  fill="none"
+                  stroke="#FFC145"
+                  strokeWidth={bombW * 0.065}
+                  strokeLinecap="round"
+                  strokeDasharray={`${bombW * 0.13} ${bombW * 0.11}`}
+                  markerEnd="url(#bomb-arc-head)"
+                />
+              </g>
+            </svg>
+            {/* who has the bomb right now */}
+            <div ref={ringRef} className="absolute left-0 top-0 w-0 h-0" style={{ zIndex: 11 }} aria-hidden>
+              <div
+                className="absolute rounded-[50%] bg-rose-500/80 border-rose-100"
+                style={{
+                  left: -baseS * 0.5,
+                  top: -baseS * 0.21,
+                  width: baseS,
+                  height: baseS * 0.36,
+                  borderWidth: baseS * 0.022,
+                }}
+              />
             </div>
 
-            {/* seats */}
-            {game.players.map((p) => {
-              const id = p.participant.id;
-              const pt = seatPoint(p.seat, n, SEAT_R);
-              const out = snap.out[id];
-              const isHolder = snap.holder === id && !snap.targetId;
-              const isTarget = snap.targetId === id;
-              const lit = spotlight && spotIds.includes(id);
-              const above = pt.y < 0.45;
-              const len = Math.hypot(pt.x - 0.5, pt.y - 0.5) || 1;
-              const dx = ((pt.x - 0.5) / len) * runOut;
-              const dy = ((pt.y - 0.5) / len) * runOut;
-              const ringCls = isTarget
-                ? target > 1
-                  ? 'ring-4 ring-rose-500 bg-rose-100 scale-110'
-                  : 'ring-4 ring-amber-400 bg-amber-100 scale-110'
-                : isHolder
-                  ? holderTone === 'ticket'
-                    ? 'ring-4 ring-emerald-400/90 bg-emerald-100/80 scale-110'
-                    : 'ring-4 ring-rose-400/80 bg-rose-100/80 scale-110'
-                  : '';
+            {game.players.map(({ participant }) => {
+              const id = participant.id;
+              const burnt = !!snap.blown[id];
+              const holds = holder === id;
+              const away = snap.left.includes(id);
+              const survived = decided && !burnt;
+              const els = () => {
+                const cur = actorEls.get(id) ?? { wrap: null, body: null, tag: null, half: 0 };
+                actorEls.set(id, cur);
+                return cur;
+              };
               return (
-                <div
-                  key={id}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 flex items-center ${above ? 'flex-col-reverse' : 'flex-col'} ${
-                    lit ? 'z-[25]' : ''
-                  }`}
-                  style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%`, width: seatW }}
-                >
-                  <div className="relative">
-                    {lit && (
-                      <div
-                        className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none"
-                        style={{
-                          width: charPx * 2.1,
-                          height: charPx * 2.1,
-                          background:
-                            'radial-gradient(circle, rgba(254,243,199,0.85) 0%, rgba(254,243,199,0.35) 45%, rgba(254,243,199,0) 70%)',
-                        }}
-                        aria-hidden
-                      />
-                    )}
+                <React.Fragment key={id}>
+                  <div
+                    ref={(el) => {
+                      els().wrap = el;
+                    }}
+                    className="absolute left-0 top-0 w-0 h-0 pointer-events-none"
+                  >
+                    {/* a cushion in the member's color */}
                     <div
-                      className={`relative rounded-full transition-all duration-150 ${out?.exit === 'out' ? 'grayscale opacity-45' : ''} ${
-                        isTarget && target > 1 ? 'brightness-75 saturate-50' : ''
-                      } ${ringCls}`}
+                      className={`absolute rounded-[50%] ${away ? 'opacity-0' : ''}`}
+                      style={{
+                        left: -baseS * 0.36,
+                        top: -baseS * 0.155,
+                        width: baseS * 0.72,
+                        height: baseS * 0.25,
+                        background: colorOf(participant).solid,
+                        borderBottom: `${baseS * 0.035}px solid rgba(0, 0, 0, 0.35)`,
+                      }}
+                    />
+                    <div
+                      ref={(el) => {
+                        els().body = el;
+                      }}
+                      className="absolute"
+                      style={{
+                        left: -baseS / 2,
+                        top: -baseS * 0.98,
+                        width: baseS,
+                        height: baseS,
+                        transformOrigin: '50% 60%',
+                      }}
                     >
-                      {out?.exit === 'safe' ? (
-                        <Escapee participant={p.participant} size={charSize} dx={dx} dy={dy} />
-                      ) : (
+                      <div
+                        className="origin-top-left"
+                        style={
+                          {
+                            width: 80,
+                            height: 80,
+                            // the stage rebases Tailwind's spacing on wide screens; `lg` must stay 80px here
+                            '--spacing': '4px',
+                            transform: `scale(${baseS / 80})`,
+                            filter: burnt ? 'brightness(0.62) saturate(0.55)' : undefined,
+                          } as React.CSSProperties
+                        }
+                      >
                         <MemberCharacter
-                          participant={p.participant}
-                          size={charSize}
-                          isRunning={isHolder && !reducedMotion}
-                          isWinner={isTarget && target === 1}
+                          participant={participant}
+                          size="lg"
+                          isWinner={n === 1}
                           mood={
-                            out?.exit === 'out'
+                            burnt
                               ? 'dizzy'
-                              : isTarget
-                                ? 'sweat'
-                                : isHolder && holderTone !== 'ticket'
-                                  ? 'shock'
-                                  : 'normal'
+                              : holds
+                                ? 'shock'
+                                : survived || (brinkNow && started) || (phase === 'pause' && snap.last)
+                                  ? 'happy'
+                                  : hot
+                                    ? 'sweat'
+                                    : 'normal'
                           }
                           showDust={false}
                         />
-                      )}
+                      </div>
+                      {burnt && <Soot />}
                     </div>
-                    {out && (
-                      <span
-                        key={`stamp-${out.exit}`}
-                        className={`absolute ${above ? '-bottom-1.5 -rotate-6' : '-top-1.5 rotate-12'} -right-2 flex items-center gap-0.5 px-1 py-0.5 rounded-md border-2 font-black whitespace-nowrap animate-pop-in shadow-sm ${
-                          out.exit === 'target'
-                            ? target > 1
-                              ? 'border-rose-700 bg-rose-600 text-white text-xs sm:text-sm'
-                              : 'border-amber-500 bg-amber-300 text-amber-950 text-xs sm:text-sm'
-                            : out.exit === 'safe'
-                              ? 'border-emerald-500 bg-emerald-50 text-emerald-700 text-[10px] sm:text-xs'
-                              : 'border-rose-500 bg-white/90 text-rose-600 text-[10px] sm:text-xs'
-                        }`}
-                      >
-                        {out.exit === 'safe' && <DoorOpen className="w-3 h-3" aria-hidden />}
-                        {out.exit === 'out' && narrow && <Skull className="w-3 h-3" aria-hidden />}
-                        {out.exit === 'target' && target === 1 && <Crown className="w-3 h-3" aria-hidden />}
-                        {out.exit === 'target'
-                          ? `${targetLabel} 당첨`
-                          : narrow
-                            ? `${out.rank}등`
-                            : out.exit === 'safe'
-                              ? `탈출 ${out.rank}등`
-                              : `${out.rank}등 탈락`}
-                      </span>
-                    )}
                   </div>
                   <span
-                    className={`my-0.5 max-w-full truncate px-1.5 rounded-md text-[10px] sm:text-xs font-bold leading-4 ${
-                      isTarget
-                        ? target > 1
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-amber-400 text-amber-950'
-                        : lit
-                          ? 'bg-white text-slate-900'
-                          : out?.exit === 'out'
-                            ? 'bg-slate-200 text-slate-400 line-through'
-                            : out?.exit === 'safe'
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-white/90 text-slate-800'
-                    }`}
+                    ref={(el) => {
+                      els().tag = el;
+                    }}
+                    className={`absolute left-0 top-0 whitespace-nowrap px-1.5 rounded-md text-xs font-black leading-tight pointer-events-none ${
+                      away ? '' : 'sm:text-sm'
+                    } ${burnt || holds ? 'bg-rose-600 text-white' : 'bg-slate-950/80 text-white'}`}
                   >
-                    {p.participant.name}
+                    {away && `${snap.blown[id]}등`}
+                    {away && backNames && ' '}
+                    {(!away || backNames) && participant.name}
                   </span>
-                </div>
+                </React.Fragment>
               );
             })}
 
-            {/* blast */}
-            {snap.boom && boomPt && (
-              <Boom key={`boom-${snap.boom.key}`} x={boomPt.x} y={boomPt.y} big={snap.boom.big} />
+            {/* the middle of the mat: who threw it to whom, the big fuse, what it means. Over a bomb flying across
+                (none is held there: `middleOf`), under the name tags it keeps clear of */}
+            {showMiddle && (
+              <div
+                className="absolute flex flex-col items-center text-center font-black whitespace-nowrap pointer-events-none"
+                style={{
+                  left: scene.cx - middle.w / 2,
+                  width: middle.w,
+                  top: middle.top,
+                  zIndex: 32,
+                  textShadow: '0 2px 0 #3B0712, 0 0 6px #3B0712, 0 0 12px #3B0712',
+                }}
+              >
+                <div
+                  className="relative z-[1] flex items-end text-amber-200"
+                  style={{ height: rowH(MIDDLE_ROWS.count, countSize), fontSize: countSize, lineHeight: 1.2 }}
+                >
+                  {nthText}
+                </div>
+                <div
+                  className="relative z-[1] flex items-center justify-center"
+                  style={{ height: rowH(MIDDLE_ROWS.pass, passSize), fontSize: passSize, lineHeight: 1.15 }}
+                >
+                  {pass ? (
+                    <div ref={passRef} className="flex items-center gap-[0.18em]">
+                      {pass.from ? (
+                        <>
+                          <span className="text-white">{pass.from}</span>
+                          <ArrowRight aria-hidden className="size-[1em] text-amber-300" strokeWidth={3.2} />
+                        </>
+                      ) : (
+                        <Bomb aria-hidden className="size-[0.95em] text-amber-300" strokeWidth={2.8} />
+                      )}
+                      <span className="text-rose-300">{pass.to}</span>
+                    </div>
+                  ) : (
+                    <div key={title} className={`animate-pop-in ${tone === 'hot' ? 'text-amber-300' : 'text-white'}`}>
+                      {title}
+                    </div>
+                  )}
+                </div>
+                <div style={{ height: u * MIDDLE_ROWS.gap }} />
+                <FuseRope rope={rope} els={ropeEls} />
+                <div style={{ height: u * MIDDLE_ROWS.gap2 }} />
+                <div
+                  key={under}
+                  className={`${tone === 'hot' ? 'text-amber-300 animate-pop-in' : tone === 'out' ? 'text-rose-200' : 'text-white'}`}
+                  style={{ height: rowH(MIDDLE_ROWS.under, underSize), fontSize: underSize, lineHeight: 1.2 }}
+                >
+                  {under}
+                </div>
+              </div>
             )}
 
-            {/* escape ticket */}
-            <div
-              ref={ticketRef}
-              className="absolute z-30 pointer-events-none flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500 text-white text-[11px] sm:text-sm font-black shadow-lg ring-2 ring-white"
-              style={{ left: '50%', top: '50%', transform: 'translate(-50%, -50%)', opacity: 0 }}
-              aria-hidden
-            >
-              <DoorOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              탈출
+            {Array.from({ length: TRAIL }, (_, i) => (
+              <div
+                key={i}
+                ref={(el) => {
+                  trailEls.current[i] = el;
+                }}
+                className="absolute left-0 top-0 w-0 h-0 opacity-0 pointer-events-none"
+                style={{ zIndex: 28 }}
+                aria-hidden
+              >
+                <div
+                  className="absolute rounded-full bg-orange-400"
+                  style={{ width: bombW * 0.3, height: bombW * 0.3, left: -bombW * 0.15, top: -bombW * 0.15 }}
+                />
+              </div>
+            ))}
+
+            <div ref={bombRef} className="absolute left-0 top-0 w-0 h-0 pointer-events-none" aria-hidden>
+              {/* anchored at the shell's centre (BombArt: 50, 60) */}
+              <div ref={flipRef} className="absolute left-0 top-0 w-0 h-0">
+                <div className="absolute" style={{ width: bombW, height: bombW, left: -bombW / 2, top: -bombW * 0.6 }}>
+                  <BombArt heat={heat} lit={started && !decided} flameRef={flameRef} />
+                </div>
+              </div>
             </div>
 
-            {/* bomb */}
-            <div
-              ref={bombRef}
-              className="absolute z-30 pointer-events-none text-4xl sm:text-5xl leading-none"
-              style={{ left: `${REST.x * 100}%`, top: `${REST.y * 100}%`, transform: 'translate(-50%, -50%)' }}
-              aria-hidden
-            >
-              <span className="relative inline-block">
-                💣
-                <span ref={sparkRef} className="absolute -top-2 -right-2 text-lg sm:text-xl opacity-0">
-                  ✨
-                </span>
-              </span>
-            </div>
+            {snap.boom?.at.map((p) => (
+              <Blast key={`${snap.boom!.key}-${p.id}`} x={p.x} y={p.y} size={snap.boom!.size} big />
+            ))}
 
-            <div ref={flashRef} className="absolute inset-0 bg-orange-100 opacity-0 pointer-events-none z-50" />
+            {brinkNow && (
+              <StageCall id="brink" tone="pay" at="bottom">
+                <Bomb aria-hidden />
+                {`터진다! ${nameOf(snap.brinkHolder)} 손에서…`}
+              </StageCall>
+            )}
+            {decided && revealed && (
+              <StageCard
+                at="bottom"
+                tone={n > 1 ? 'pay' : 'win'}
+                title={
+                  <>
+                    {n > 1 ? <Bomb aria-hidden /> : <Crown aria-hidden />}
+                    {n === 1 ? payers : band > 1 ? '펑!' : `${payers} 펑!`}
+                  </>
+                }
+                sub={n > 1 ? `${targetLabel} 당첨` : '참가자 한 명 · 당첨'}
+              >
+                {band > 1 && payers}
+              </StageCard>
+            )}
+
+            <div ref={flashRef} className="absolute -inset-[45%] bg-orange-50 opacity-0 pointer-events-none z-50" />
           </div>
         </div>
-
-        <ol
-          className="w-full md:w-60 shrink-0 bg-white/95 rounded-2xl border border-amber-200 p-2 grid grid-cols-2 md:grid-cols-1 gap-1 content-start"
-          aria-label="실시간 순위"
-        >
-          {rows.map((p) => {
-            const id = p.participant.id;
-            const out = snap.out[id];
-            const isTarget = snap.targetId === id;
-            const isHolder = snap.holder === id && !snap.targetId;
-            const inDuelRow = inDuel && !out && snap.duel.includes(id);
-            const bg = isTarget
-              ? target > 1
-                ? 'bg-rose-100 ring-1 ring-rose-400'
-                : 'bg-amber-100 ring-1 ring-amber-400'
-              : out?.exit === 'out'
-                ? 'bg-slate-100'
-                : out?.exit === 'safe'
-                  ? 'bg-emerald-50'
-                  : inDuelRow
-                    ? 'bg-rose-50 ring-1 ring-rose-300'
-                    : 'bg-amber-50';
-            let status: React.ReactNode;
-            if (isTarget) {
-              status = (
-                <span className={`flex items-center gap-0.5 ${target > 1 ? 'text-rose-600' : 'text-amber-600'}`}>
-                  {target > 1 ? (
-                    <Bomb className="w-3.5 h-3.5" aria-hidden />
-                  ) : (
-                    <Crown className="w-3.5 h-3.5" aria-hidden />
-                  )}
-                  당첨
-                </span>
-              );
-            } else if (out?.exit === 'safe') {
-              status = (
-                <span className="flex items-center gap-0.5 text-emerald-700">
-                  <DoorOpen className="w-3.5 h-3.5" aria-hidden />
-                  탈출
-                </span>
-              );
-            } else if (out?.exit === 'out') {
-              status = (
-                <span className="flex items-center gap-0.5 text-slate-400">
-                  <Skull className="w-3.5 h-3.5" aria-hidden />
-                  탈락
-                </span>
-              );
-            } else if (isHolder) {
-              status =
-                holderTone === 'ticket' ? (
-                  <span className="flex items-center gap-0.5 text-emerald-600">
-                    <DoorOpen className="w-3.5 h-3.5" aria-hidden />
-                    탈출권
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-0.5 text-rose-600">
-                    <Bomb className="w-3.5 h-3.5" aria-hidden />
-                    폭탄
-                  </span>
-                );
-            } else {
-              status = <span className="text-amber-700">{inDuelRow ? '결승' : '남음'}</span>;
-            }
-            return (
-              <li key={id} className={`flex items-center gap-2 px-2 py-1.5 rounded-xl text-xs transition-colors ${bg}`}>
-                <span
-                  className={`w-7 text-center font-black tabular-nums ${
-                    !out ? 'text-slate-300' : out.exit === 'safe' ? 'text-emerald-600' : 'text-rose-500'
-                  }`}
-                >
-                  {out ? `${out.rank}등` : '–'}
-                </span>
-                <span aria-hidden className={out?.exit === 'out' ? 'grayscale opacity-50' : ''}>
-                  {emojiOf(p.participant)}
-                </span>
-                <span
-                  className={`font-bold truncate flex-1 ${out?.exit === 'out' ? 'text-slate-400' : 'text-slate-800'}`}
-                >
-                  {p.participant.name}
-                </span>
-                <span className="shrink-0 text-[11px] font-bold">{status}</span>
-              </li>
-            );
-          })}
-        </ol>
-      </div>
+      </StageLayout>
     </GameShell>
   );
 };

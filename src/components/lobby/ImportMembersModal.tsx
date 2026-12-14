@@ -1,21 +1,34 @@
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import { Users, X } from 'lucide-react';
 import { Participant } from '../../types';
 import { discStyle } from '../../data/roster';
 import { CharacterSprite } from '../character/MemberCharacter';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 
 interface ImportMembersModalProps {
   /** Members carried by the opened link. */
   members: Participant[];
   /** This browser's list, to tell new members from ones that will be updated. */
   current: Participant[];
+  /** Accepting picks exactly these members for the next game */
+  pick?: boolean;
   onAccept: () => void;
   onClose: () => void;
 }
 
 /** Asks before adding the members a shared link carries to this browser's list. */
-export const ImportMembersModal: React.FC<ImportMembersModalProps> = ({ members, current, onAccept, onClose }) => {
+export const ImportMembersModal: React.FC<ImportMembersModalProps> = ({
+  members,
+  current,
+  pick,
+  onAccept,
+  onClose,
+}) => {
   const titleId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  useBackLayer(true, onClose);
+  useDialogFocus(boxRef);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -37,6 +50,7 @@ export const ImportMembersModal: React.FC<ImportMembersModalProps> = ({ members,
       }}
     >
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -66,6 +80,7 @@ export const ImportMembersModal: React.FC<ImportMembersModalProps> = ({ members,
                 새로 {added}명{updates > 0 && <>, 이름이 같은 {updates}명은 받은 내용으로 바뀝니다</>}.
               </>
             )}
+            {pick && <> 다음 게임 참가는 이 {members.length}명만으로 바뀝니다.</>}
           </p>
           <ul className="grid grid-cols-4 sm:grid-cols-5 gap-2">
             {members.map((m) => (

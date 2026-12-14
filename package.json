@@ -1,7 +1,7 @@
 {
   "name": "who-pays",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "start": "vite --port=3000 --strictPort --host=0.0.0.0 --open",
@@ -19,6 +19,7 @@
     "canvas-confetti": "^1.9.4",
     "fflate": "^0.8.3",
     "html2canvas-pro": "^2.5.2",
+    "lean-qr": "^2.7.4",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",

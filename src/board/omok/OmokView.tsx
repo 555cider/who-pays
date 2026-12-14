@@ -3,6 +3,7 @@ import { Clock, Hand, Siren, X } from 'lucide-react';
 import { MEMBER_COLORS } from '../../data/roster';
 import { useElementWidth } from '../../games/shared/hooks';
 import type { Participant } from '../../types';
+import { gameNow } from '../../utils/pause';
 import { rand } from '../../utils/random';
 import { sound } from '../../utils/sound';
 import { getBoardGame, optionValues } from '../registry';
@@ -18,6 +19,7 @@ import {
   WinCard,
 } from '../shared/BoardFrame';
 import { useHuddle } from '../shared/huddle';
+import { ARROWS, focusForKeys, keyHome } from '../shared/keyNav';
 import { formatClock, LAST_SECONDS, useTurnClock } from '../shared/turnClock';
 import {
   HINT_MS,
@@ -76,6 +78,20 @@ interface HintUse {
   point: number;
   at: number;
 }
+
+/**
+ * Keys: the cursor point is a dark square with a white inner edge, above the stones around it (readable on the wood,
+ * on black and on white stones; the TV focus ring's wide halo would hide the points next to it)
+ */
+const CURSOR_STYLE = `
+.board-frame .omok-pt:focus-visible {
+  outline: max(3px, calc(var(--bu) * 4)) solid #0f172a;
+  outline-offset: 0;
+  box-shadow: inset 0 0 0 max(2px, calc(var(--bu) * 3)) #fff;
+  border-radius: 4px;
+  z-index: 5;
+}
+`;
 
 const stoneName = (s: Stone) => (s === 1 ? '흑' : '백');
 const nameOf = (p?: Participant) => p?.name ?? '컴퓨터';
@@ -143,10 +159,18 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
 
   const [game, setGame] = useState<OmokState>(newGame);
   const [log, setLog] = useState<MoveLog[]>([]);
-  const [startedAt] = useState(() => Date.now());
+  // The match time leaves out the time 게임 방법 or 경기를 그만둘까요? covered the board
+  const [startedAt] = useState(gameNow);
   const endedAt = useRef<number | null>(null);
   /** Point under the mouse */
   const [hover, setHover] = useState<number | null>(null);
+  /**
+   * Keys: the cursor point (the only point in the Tab order, `data-key-home`), from 천원 at the start. Arrows walk it
+   * one point at a time over stones too; it stays put through the other side's move.
+   */
+  const [cursor, setCursor] = useState(Math.floor((SIZE * SIZE) / 2));
+  /** The cursor point has keyboard focus: it previews the stone like the mouse does (stronger: a TV is far away) */
+  const [keyFocus, setKeyFocus] = useState(false);
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null);
   /** Between people: the last move can be taken back until the next stone goes down */
   const [undoable, setUndoable] = useState(false);
@@ -205,6 +229,22 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
     else if (!paused && clock.paused && !huddle.active) clock.resume();
   }, [paused, clock.running, clock.paused, huddle.active]);
 
+  // A player on keys with nothing focused (the game's start) starts from the cursor
+  useEffect(() => {
+    if (canPlay) focusForKeys(keyHome(), true);
+  }, [canPlay]);
+
+  // Arrows walk the cursor; at the board's edge they go on to the controls around it (spatial navigation)
+  const onBoardKey = (e: React.KeyboardEvent) => {
+    const d = ARROWS[e.key];
+    if (!d || e.altKey || e.ctrlKey || e.metaKey) return;
+    const c = colOf(cursor) + d[0];
+    const r = rowOf(cursor) + d[1];
+    if (c < 0 || c >= SIZE || r < 0 || r >= SIZE) return;
+    e.preventDefault();
+    boardRef.current?.querySelector<HTMLElement>(`[data-pt="${r * SIZE + c}"]`)?.focus();
+  };
+
   // A first tap on a touch screen shows the stone; the second tap on the same point places it
   useEffect(() => {
     if (tap.armed === null) return;
@@ -231,10 +271,10 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
     if (!timeout) showToast(null);
     sound.playThud(0.3);
     if (next.winner) {
-      endedAt.current = Date.now();
+      endedAt.current = gameNow();
       end.win(teamOf(next.winner.stone));
     } else if (next.draw) {
-      endedAt.current = Date.now();
+      endedAt.current = gameNow();
       end.draw();
     }
   }
@@ -353,7 +393,7 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
   const timed = human && turnMs > 0 && !over;
   const turnLeft = clock.running ? clock.left : turnMs;
   const pending = tap.armed !== null ? Number(tap.armed) : null;
-  const preview = canPlay ? (pending ?? hover) : null;
+  const preview = canPlay ? (pending ?? hover ?? (keyFocus ? cursor : null)) : null;
   const drawReason = game.cells.every((c) => c !== 0) ? '판이 가득 참' : '둘 곳이 없음';
 
   const winLine = game.winner?.line;
@@ -365,7 +405,9 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
       className="board-surface relative w-full aspect-square rounded-xl shadow-md"
       style={{ background: '#e3b96d' }}
       onPointerLeave={() => setHover(null)}
+      onKeyDown={onBoardKey}
     >
+      <style>{CURSOR_STYLE}</style>
       <svg viewBox={`0 0 ${SIZE} ${SIZE}`} className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden>
         {Array.from({ length: SIZE }, (_, k) => (
           <g key={k} stroke="#7c5a2a" strokeWidth={1} vectorEffect="non-scaling-stroke">
@@ -398,12 +440,21 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
             <button
               key={i}
               type="button"
-              aria-label={`${r + 1}행 ${c + 1}열${isForbidden ? ' 삼삼 금지' : ''}${hintShown?.point === i ? ' 훈수' : ''}`}
-              disabled={!canPlay || cell !== 0}
+              aria-label={`${r + 1}행 ${c + 1}열${cell ? ` ${stoneName(cell)}` : ''}${isForbidden ? ' 삼삼 금지' : ''}${hintShown?.point === i ? ' 훈수' : ''}`}
+              // aria-disabled, not disabled: the cursor stays on a stone just placed and walks over stones
+              aria-disabled={!canPlay || cell !== 0}
+              data-pt={i}
+              tabIndex={i === cursor ? 0 : -1}
+              data-key-home={i === cursor || undefined}
               {...tap.pointer}
               onPointerEnter={(e) => e.pointerType === 'mouse' && setHover(i)}
+              onFocus={(e) => {
+                setCursor(i);
+                setKeyFocus(e.currentTarget.matches(':focus-visible'));
+              }}
+              onBlur={() => setKeyFocus(false)}
               onClick={(e) => press(i, e)}
-              className={`relative flex items-center justify-center outline-none focus-visible:bg-white/30 ${
+              className={`omok-pt relative flex items-center justify-center outline-none ${
                 canPlay && cell === 0 ? 'cursor-pointer' : 'cursor-default'
               }`}
             >
@@ -421,7 +472,7 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
               ) : preview === i && !isForbidden ? (
                 <StoneDisc
                   stone={stone}
-                  className={`w-[86%] h-[86%] ${pending === i ? 'opacity-70 outline-2 outline-dashed outline-offset-1' : 'opacity-45'}`}
+                  className={`w-[86%] h-[86%] ${pending === i ? 'opacity-70 outline-2 outline-dashed outline-offset-1' : hover === i ? 'opacity-45' : 'opacity-70'}`}
                   style={{ outlineColor: MEMBER_COLORS[current.color].solid }}
                 />
               ) : isForbidden ? (
@@ -558,7 +609,7 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
       </span>
       <span className="flex items-center gap-1">
         <Clock className="w-3.5 h-3.5" aria-hidden />
-        {formatClock((endedAt.current ?? clock.now) - startedAt)}
+        {formatClock((endedAt.current ?? gameNow()) - startedAt)}
       </span>
       {inDanger && (
         <span className="flex items-center gap-1 rounded-full bg-slate-900 text-amber-300 px-2 py-0.5 whitespace-nowrap">

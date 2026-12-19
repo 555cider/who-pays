@@ -168,7 +168,7 @@ const BrandZone: React.FC<{ onHome?: () => void; children: React.ReactNode }> = 
       href={location.pathname}
       onClick={(e) => {
         e.preventDefault();
-        onHome();
+        press(onHome)(e);
       }}
       title="홈"
       className="flex items-center gap-2.5 shrink-0 rounded-xl hover:opacity-80 transition-opacity focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-amber-300"

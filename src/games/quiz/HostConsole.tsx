@@ -148,9 +148,10 @@ export const HostConsole: React.FC = () => {
     );
   }
 
-  const asking = !lost && s.started && s.phase === 'question';
+  const live = !lost && !s.paused;
+  const asking = live && s.started && s.phase === 'question';
   // The main window showed the answer without this window's help; pick who got it
-  const judging = !lost && s.started && s.phase === 'judge';
+  const judging = live && s.started && s.phase === 'judge';
   const out = s.phase === 'reveal' || s.phase === 'judge';
   const showAnswer = !!s.answer && s.phase !== 'done' && s.phase !== 'tiebreak-intro';
   // On reveal the answer is on the TV anyway
@@ -196,6 +197,7 @@ export const HostConsole: React.FC = () => {
             )}
           </span>
           <span className="flex items-center gap-2">
+            {s.paused && !lost && <span className="px-2.5 py-1 rounded-full bg-stone-900 text-white">일시 정지</span>}
             {asking && (
               <span className="px-2.5 py-1 rounded-full bg-stone-900 text-white tabular-nums">
                 {s.tiebreak ? '연장 문제' : `지금 ${s.points}점`} · {s.secsLeft}초
@@ -263,7 +265,7 @@ export const HostConsole: React.FC = () => {
           <button
             type="button"
             onClick={() => send('next')}
-            disabled={lost || !s.started || s.phase === 'done'}
+            disabled={!live || !s.started || s.phase === 'done'}
             className="flex-1 flex items-center justify-center gap-1.5 min-h-12 rounded-xl bg-white text-stone-900 font-black hover:bg-stone-100 disabled:opacity-40 cursor-pointer"
           >
             다음 문제
@@ -274,7 +276,7 @@ export const HostConsole: React.FC = () => {
           <button
             type="button"
             onClick={() => send('undo')}
-            disabled={lost}
+            disabled={!live}
             className="flex-1 flex items-center justify-center gap-1.5 min-h-12 rounded-xl bg-stone-700 font-black hover:bg-stone-600 disabled:opacity-40 cursor-pointer"
           >
             <Undo2 className="w-4 h-4" aria-hidden />

@@ -197,7 +197,11 @@ export const GameShell: React.FC<GameShellProps> = ({
           )}
           <button
             type="button"
-            onClick={onCancel}
+            // A pointer press gives the focus back (a quiz asks first and goes on: Space must reach the game)
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur();
+              onCancel();
+            }}
             className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden />

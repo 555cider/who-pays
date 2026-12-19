@@ -28,6 +28,8 @@ export interface HostState {
   emoji: string;
   phase: QuizPhase;
   started: boolean;
+  /** A dialog on the main window holds the quiz; presses wait until it closes */
+  paused: boolean;
   /** "3 / 5", "연장 2" */
   counter: string;
   tiebreak: boolean;

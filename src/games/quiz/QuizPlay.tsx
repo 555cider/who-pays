@@ -9,7 +9,7 @@ import { prefersReducedMotion } from '../../utils/motion';
 import { GameMeta } from '../meta';
 import type { GameId } from '../registry';
 import { DangerPill, GameShell, useCountdown, useTimers } from '../shared/GameShell';
-import { celebrate, useGameLoop, useLatest, usePlayers } from '../shared/hooks';
+import { celebrate, useGameLoop, useGamePaused, useLatest, usePlayers } from '../shared/hooks';
 import { QuizGame } from './engine';
 import { HostAction, HostState, useHostLinkMain, useHostWindowOpen } from './hostLink';
 import { HostWindowButton } from './HostWindowButton';
@@ -574,6 +574,7 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
     emoji: meta.emoji,
     phase: snap.phase,
     started,
+    paused: useGamePaused(),
     counter,
     tiebreak: snap.tiebreak,
     final: snap.final,
@@ -598,6 +599,8 @@ export const QuizPlay: React.FC<QuizPlayProps> = ({
     })),
   };
   useHostLinkMain(hostState, (a: HostAction, id?: string) => {
+    // As this window's own keys: nothing moves under a dialog
+    if (isGamePaused()) return;
     if (a === 'space') {
       if (gameRef.current!.phase === 'question') onSkip();
       else onNext();

@@ -21,6 +21,7 @@ import { fixedLoserWord, groupWord } from './data/betItems';
 import { josa } from './utils/josa';
 import { setGamePaused } from './utils/pause';
 import { betGroup, betLosers, gameFitsBet, otherGameIds } from './utils/bet';
+import { asksBeforeLeaving, type LeaveWay } from './utils/leave';
 import { rand } from './utils/random';
 import { clearToday, loadToday, msToNextDay, roundItem, saveRound } from './data/todayRecord';
 import { BOARD_VIEWS } from './board';
@@ -99,19 +100,22 @@ export default function App() {
   >({ kind: 'bet' });
   const [boardResult, setBoardResult] = useState<BoardResult | null>(null);
 
-  // A board game on screen (also a finished board before 결과 보기): the screen stays on
+  // A board game on screen (also a finished board before 결과 보기)
   const inBoardGame = phase === 'PLAYING' && played.kind === 'board';
-  // Game and result share one history entry: back from a game asks first (a stray press must not end it), back from
-  // a result goes to the lobby. Every way back to the lobby (buttons too) closes the layer and takes the entry along.
-  const [askLeave, setAskLeave] = useState(false);
-  useBackLayer(phase !== 'LOBBY', () => {
-    if (phase === 'PLAYING') {
-      setAskLeave(true);
-      return 'stay';
-    }
-    showLobby();
-  });
   const goLobby = showLobby;
+  // A stray press must not end a running game: back, 홈 and the logo ask first, 경기 중단 only in a quiz. Returns
+  // whether it asked.
+  const [askLeave, setAskLeave] = useState(false);
+  const leave = (way: LeaveWay): boolean => {
+    const asks =
+      phase === 'PLAYING' && asksBeforeLeaving(way, inBoardGame ? played : { kind: 'bet', id: playedGameId });
+    if (asks) setAskLeave(true);
+    else goLobby();
+    return asks;
+  };
+  // Game and result share one history entry: back from a game asks, back from a result goes to the lobby. Every way
+  // back to the lobby (buttons too) closes the layer and takes the entry along.
+  useBackLayer(phase !== 'LOBBY', () => (leave('back') ? 'stay' : undefined));
   const stay = useCallback(() => setAskLeave(false), []);
   // The dialog belongs to the game it was asked in (a bet game may finish under it)
   useEffect(() => {
@@ -127,7 +131,8 @@ export default function App() {
     if (start && !start.disabled) start.focus({ preventScroll: true });
     else document.querySelector<HTMLElement>('main button:not([disabled])')?.focus({ preventScroll: true });
   }, [phase]);
-  useWakeLock(inBoardGame);
+  // The screen stays on while a game runs: nobody touches a luck game, and a screen gone dark stops it
+  useWakeLock(phase === 'PLAYING');
   // A dialog over a game (게임 방법, 경기를 그만둘까요?) pauses it: loops, delayed steps, countdown, sound and music
   const gamePaused = phase === 'PLAYING' && (isRulesOpen || askLeave);
   useEffect(() => {
@@ -254,7 +259,15 @@ export default function App() {
         isMuted={isMuted}
         onToggleSound={toggleSound}
         // A board game is left only through its own 경기 중단 (asks twice): one stray tap must not lose a long game
-        onHome={phase === 'LOBBY' ? (received.read ? received.close : undefined) : inBoardGame ? undefined : goLobby}
+        onHome={
+          phase === 'LOBBY'
+            ? received.read
+              ? received.close
+              : undefined
+            : inBoardGame
+              ? undefined
+              : () => leave('home')
+        }
         mode={phase === 'LOBBY' ? board.mode : played.kind}
         // Nobody shares the roster in the middle of a board game; the header keeps to rules, sound and full screen
         showShare={!inBoardGame}
@@ -306,7 +319,7 @@ export default function App() {
               targetRank={group.start}
               targetCount={group.count}
               onFinish={finishGame}
-              onCancel={goLobby}
+              onCancel={() => leave('cancel')}
             />
           )}
         </GameRulesContext>

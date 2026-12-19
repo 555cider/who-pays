@@ -1,5 +1,5 @@
 /**
- * Game pause while a dialog sits over a bet game (게임 방법, the back button's 경기를 그만둘까요?). One switch for the
+ * Game pause while a dialog sits over a bet game (게임 방법, 경기를 그만둘까요?). One switch for the
  * shared pieces every game runs on: the frame loop (`useGameLoop`), delayed steps (`useTimers`), the 3-2-1
  * countdown, sound and music. The game clock (`gameNow`, the loop's `ts`) leaves the paused time out, so a game
  * picks up exactly where it stopped.

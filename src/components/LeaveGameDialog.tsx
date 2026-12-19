@@ -4,8 +4,8 @@ import { useBackLayer } from '../hooks/useBackLayer';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 
 /**
- * Asked when the back button (browser, phone, TV remote) is pressed in a game. Opens on 계속 (the safe side); back
- * again or Esc keeps playing. Left / right arrows move between the two buttons. Keys stop here while it is open, so
+ * Asked before a running game is left: the back button (browser, phone, TV remote), 홈, the logo, 경기 중단 in a quiz
+ * (`utils/leave`). Opens on 계속 (the safe side); back again or Esc keeps playing. Left / right arrows move between the two buttons. Keys stop here while it is open, so
  * the game under it (Space throws the yut, Enter moves a quiz on) doesn't react; the focused button still gets its
  * Enter / Space press.
  */

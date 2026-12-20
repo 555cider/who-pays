@@ -1,12 +1,19 @@
-"""TV home banner (320x180) and launcher icon (96x96) for the Android TV shell. Run: python tv/make-art.py"""
+"""TV home banner (320x180) and launcher icon (96x96) for the Android TV shell, from the app logo (src/logo.svg).
+Run: python tv/make-art.py   (needs Pillow, Playwright for Python and Microsoft Edge)"""
 
+import io
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image, ImageDraw, ImageFont
+from playwright.sync_api import sync_playwright
 
-OUT = Path(__file__).parent / "res" / "drawable-xhdpi"
+ROOT = Path(__file__).parent.parent
+LOGO = ROOT / "src" / "logo.svg"
+OUT = ROOT / "tv" / "res" / "drawable-xhdpi"
 FONT = "C:/Windows/Fonts/malgunbd.ttf"
-TOP, BOTTOM = (255, 176, 32), (249, 115, 22)  # header icon gradient (amber → orange)
+TOP, BOTTOM = (255, 176, 32), (249, 115, 22)  # banner gradient (amber → orange)
+SCALE = 4  # drawn 4x and scaled down, so small edges stay smooth
 
 
 def gradient(w: int, h: int) -> Image.Image:
@@ -18,26 +25,34 @@ def gradient(w: int, h: int) -> Image.Image:
     return img
 
 
-def dice(d: ImageDraw.ImageDraw, x: int, y: int, s: int) -> None:
-    d.rounded_rectangle([x, y, x + s, y + s], radius=s // 5, fill="white")
-    r = s // 10
-    pips = [(0.25, 0.25), (0.75, 0.25), (0.5, 0.5), (0.25, 0.75), (0.75, 0.75)]
-    for i, (px, py) in enumerate(pips):
-        cx, cy = x + px * s, y + py * s
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(220, 38, 38) if i == 2 else (31, 41, 55))
+def logo(size: int, radius: float = 0) -> Image.Image:
+    """The logo as a size x size RGBA image; radius rounds the corners (0 = full square)."""
+    px = size * SCALE
+    url = "data:image/svg+xml," + quote(LOGO.read_text(encoding="utf-8").strip())
+    page_html = (
+        f'<body style="margin:0"><img src="{url}" '
+        f'style="display:block;width:{px}px;height:{px}px;border-radius:{radius * SCALE}px"></body>'
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="msedge")
+        page = browser.new_page(viewport={"width": px, "height": px})
+        page.set_content(page_html)
+        shot = page.screenshot(omit_background=True)
+        browser.close()
+    return Image.open(io.BytesIO(shot)).convert("RGBA").resize((size, size), Image.LANCZOS)
 
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     banner = gradient(320, 180)
+    # Same corner as the header logo (36 px square, 12 px corner)
+    tile = logo(80, 80 / 3)
+    banner.paste(tile, (28, 50), tile)
     d = ImageDraw.Draw(banner)
-    dice(d, 28, 50, 80)
     d.text((128, 90), "누가 쏠까", font=ImageFont.truetype(FONT, 40), fill="white", anchor="lm")
     banner.save(OUT / "banner.png")
 
-    icon = gradient(96, 96)
-    dice(ImageDraw.Draw(icon), 18, 18, 60)
-    icon.save(OUT / "icon.png")
+    logo(96).convert("RGB").save(OUT / "icon.png")
 
 
 if __name__ == "__main__":

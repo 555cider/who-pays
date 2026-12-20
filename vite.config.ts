@@ -1,7 +1,28 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { readFileSync } from 'fs';
 import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
+
+const LOGO = path.resolve(import.meta.dirname, 'src/logo.svg');
+
+/**
+ * The favicon is the header logo (src/logo.svg) as a data URI: a linked file would be left outside the one-file dist/
+ * (Vite emits SVGs referenced from index.html as separate assets whatever their size).
+ */
+function inlineFavicon(): Plugin {
+  return {
+    name: 'inline-favicon',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html) =>
+        html.replace(
+          'href="/src/logo.svg"',
+          () => `href="data:image/svg+xml,${encodeURIComponent(readFileSync(LOGO, 'utf8').trim())}"`,
+        ),
+    },
+  };
+}
 
 /**
  * Puts the built JS and CSS inside index.html, so dist/ is one file that also runs when opened straight from disk:
@@ -40,7 +61,7 @@ function inlineIntoHtml(): Plugin {
 export default defineConfig({
   // Relative paths for anything left outside index.html, so dist/ works from any static host path (domain root or /repo/ on GitHub Pages)
   base: './',
-  plugins: [react(), tailwindcss(), inlineIntoHtml()],
+  plugins: [react(), tailwindcss(), inlineFavicon(), inlineIntoHtml()],
   build: {
     // One page-sized bundle by design (see inlineIntoHtml); a split would bring back separate files
     chunkSizeWarningLimit: 2500,

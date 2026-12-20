@@ -1,6 +1,7 @@
 import React from 'react';
 import { Music, Volume2, VolumeX, HelpCircle, Share2, House, Maximize, Minimize } from 'lucide-react';
 import { APP_NAME, APP_TAGLINE } from '../brand';
+import logo from '../logo.svg';
 import { useFullscreen } from '../hooks/useScreen';
 import { isTv } from '../utils/tv';
 import { useMusicOn } from '../hooks/useMuted';
@@ -50,9 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
       <div className="max-w-[calc(var(--frame-w,69rem)+3rem)] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
         {/* Brand Zone (a home link outside the lobby) */}
         <BrandZone onHome={onHome}>
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-xl shadow-xs">
-            🎲
-          </div>
+          <img src={logo} alt="" className="w-9 h-9 rounded-xl shadow-xs" />
           {/* Outside the lobby a phone has up to six 44 px buttons: the logo alone stays (still the home link) */}
           <div className={onHome ? 'sr-only sm:not-sr-only' : undefined}>
             <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-tight">{APP_NAME}</h1>

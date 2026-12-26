@@ -1029,12 +1029,12 @@ export const YutView: React.FC<GameViewProps> = ({ participants, targetRank, tar
 
             {snap.banner && <Pop key={snap.banner.key} b={snap.banner} />}
 
-            {/* top line: who throws */}
-            {turnId && started && !caption && (
-              <StageCall id={`${turnId}-${snap.bonusTurn}`} tone={slow ? 'pay' : snap.bonusTurn ? 'turn' : 'idle'}>
+            {/* top line: only a throw worth a look (the amber row and name tag show whose turn it is) */}
+            {turnId && started && !caption && (snap.bonusTurn || slow) && (
+              <StageCall id={`${turnId}-${snap.bonusTurn}`} tone={slow ? 'pay' : 'turn'}>
                 {snap.bonusTurn && <Redo2 aria-hidden />}
                 {nameOf(turnId)}
-                {snap.bonusTurn ? ' 한 번 더' : ' 차례'}
+                {snap.bonusTurn && ' 한 번 더'}
                 {slow && ' · 도착 사정권'}
               </StageCall>
             )}

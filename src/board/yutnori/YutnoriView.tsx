@@ -118,7 +118,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
   const perTeam = game.perTeam;
   /** The move just played, until the next one */
   const [last, setLast] = useState<LastMove | null>(null);
-  /** A 낙 that passed the turn plays out before the hand-over card and the next throw */
+  /** A 낙 that passed the turn plays out before the next throw */
   const [nakHold, setNakHold] = useState(false);
   /** A stack walking: the state before the move, the walking pieces and the station they stand on */
   const [walk, setWalk] = useState<{ before: YutnoriState; pieces: number[]; at: number } | null>(null);
@@ -213,7 +213,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
               tone: 'dark',
               Icon: CircleOff,
               title: `낙! ${who(e.team)} 던짐 무효`,
-              sub: after.phase === 'move' ? '앞서 나온 결과만 씀' : `${teams[after.current].name} 차례`,
+              sub: after.phase === 'move' ? '앞서 나온 결과만 씀' : undefined,
             });
             break;
           }
@@ -270,7 +270,6 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
               tone: 'light',
               Icon: Undo2,
               title: '백도 · 판에 말이 없어 버림',
-              sub: `${teams[after.current].name} 차례`,
             });
             break;
           case 'turn':
@@ -598,7 +597,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
         team={team}
         player={player}
         mood={mood}
-        verb={extra ? '한 번 더' : '차례'}
+        verb={extra ? '한 번 더' : undefined}
         sub={`도착 ${home} · 판 위 ${onBoard} · 대기 ${perTeam - home - onBoard}`}
         next={next}
       />
@@ -806,7 +805,7 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
             )}
           </div>
         ) : (
-          <div className="h-full flex items-center justify-center gap-2 text-xs sm:text-sm text-slate-500">
+          <div className="board-caption h-full flex items-center justify-center gap-2 text-xs sm:text-sm text-slate-500">
             <Flag className="w-4 h-4 shrink-0" />
             {/* 「윷·모·잡기면 한 번 더」 is the throw card's own hint, not repeated here */}
             <span>
@@ -849,16 +848,9 @@ export const YutnoriView: React.FC<BoardViewProps> = ({ teams, first, options, p
       boardExtra="calc(var(--spacing) * 15)"
       // Phones: the sticks and 윷 던지기 stay in view under the board
       boardPhoneHeight="max(352px, 100svh - 460px)"
+      // The sticks and 윷 던지기 sit over the team list: more teams, smaller
+      tvScale={teams.length > 3 ? 1.03 : teams.length > 2 ? 1.07 : 1.16}
       turnTeam={game.phase === 'done' ? null : team}
-      splash={
-        busy
-          ? null
-          : {
-              key: `${game.current}:${game.turns[game.current]}`,
-              team,
-              player: playerOf(team, game.turns[game.current]),
-            }
-      }
       turn={turnCard}
       board={board}
       panel={panel}

@@ -536,7 +536,7 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
   else if (show)
     hint = {
       icon: <Hourglass className={ic} />,
-      text: `${nameOf(turnTeam, game.teamMoves[game.turn])} 차례로 넘어가는 중`,
+      text: '말 이동 중',
       cancel: false,
     };
   else if (sel !== null && !moves?.size)
@@ -1038,7 +1038,8 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
           <span className="whitespace-nowrap">
             <b className="text-slate-900">{round}</b>바퀴째
           </span>
-          <span className="hidden sm:inline">
+          {/* No room beside the name on the TV */}
+          <span className={isTv ? 'hidden' : 'hidden sm:inline'}>
             이동 <b className="text-slate-900">{game.log.length}</b>번
           </span>
         </>
@@ -1089,17 +1090,8 @@ export const DiamondView: React.FC<BoardViewProps> = ({ teams, first, options, p
       boardAspect={view.w / view.h}
       // The white box's padding and border
       boardExtra="calc(var(--spacing) * 4 + 2px)"
+      tvScale={teams.length > 4 ? 1.08 : 1.16}
       turnTeam={over ? null : show ? teams[show.rec.team] : turnTeam}
-      splash={
-        show || over
-          ? null
-          : {
-              key: game.log.length,
-              team: turnTeam,
-              player: playerOf(turnTeam, game.teamMoves[game.turn]),
-              sub: `${seatName(game.turn)} 진영 · ${round}바퀴째`,
-            }
-      }
       turn={
         // The mover beams right after a long chain, an arrival or the finish
         over ? (

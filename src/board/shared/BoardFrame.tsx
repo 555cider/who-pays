@@ -1,13 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bot, ChevronRight, Crown, Undo2, Zap } from 'lucide-react';
+import { Bot, ChevronRight, Crown, LogOut, Undo2, Zap } from 'lucide-react';
 import { CharacterSprite } from '../../components/character/MemberCharacter';
 import { RulesButton } from '../../components/RulesButton';
 import { SoundButton } from '../../components/SoundButton';
 import { MEMBER_COLORS, type Mood } from '../../data/roster';
+import { StageBackdrop } from '../../games/stage/StageBackdrop';
+import { STAGE_THEMES } from '../../games/stage/themes';
 import type { Participant } from '../../types';
+import { isTv } from '../../utils/tv';
 import type { Team } from '../types';
 import { focusForKeys, focusKeyHomeSoon, useBoardKeys } from './keyNav';
-import { TurnSplash, useTurnSplash, type TurnSplashInfo } from './TurnSplash';
 
 /**
  * The frame's content width as `--frame-w` on the page root while a game is on screen, so the app header above lines
@@ -34,6 +36,9 @@ function useFrameWidth(ref: React.RefObject<HTMLDivElement | null>) {
  *
  * Size: the frame fills the screen under the app header (no page scroll from lg up) and grows with it; see
  * `.board-frame` in index.css. The board is fitted into its slot by `boardAspect` / `boardExtra` (`.board-fit`).
+ *
+ * TV: the night market of the bet games lies behind, the board takes the whole height and the top bar becomes the first
+ * row of the side panel (`html.tv .board-frame` in index.css).
  */
 export const BoardFrame: React.FC<{
   game: { name: string; emoji: string };
@@ -55,10 +60,10 @@ export const BoardFrame: React.FC<{
   boardExtra?: string;
   /** Phones: the most height the board (with its rows) may take, so controls under it stay in view; default the screen */
   boardPhoneHeight?: string;
+  /** TV: size of the side panel's text and controls; less for a panel with more in it, which has to fit the height */
+  tvScale?: number;
   /** Team to move: rings the board's `board-surface` in its color; null = no ring (game over) */
   turnTeam?: Team | null;
-  /** Hand-over card over the board; null while a move plays out or once the game is over */
-  splash?: TurnSplashInfo | null;
   panel: React.ReactNode;
 }> = ({
   game,
@@ -72,11 +77,10 @@ export const BoardFrame: React.FC<{
   boardAspect = 1,
   boardExtra,
   boardPhoneHeight,
+  tvScale = 1.16,
   turnTeam,
-  splash,
   panel,
 }) => {
-  const sp = useTurnSplash(splash);
   const innerRef = useRef<HTMLDivElement>(null);
   useFrameWidth(innerRef);
   useBoardKeys();
@@ -84,8 +88,16 @@ export const BoardFrame: React.FC<{
     '--board-ar': boardAspect,
     '--board-extra': boardExtra ?? '0px',
     '--board-phone-h': boardPhoneHeight,
+    '--tv-scale': tvScale,
     '--turn-color': turnTeam ? MEMBER_COLORS[turnTeam.color].solid : 'transparent',
   } as React.CSSProperties;
+  // TV: ↑ off the board's top edge goes to the top bar, which lies beside the board there, not above it
+  const topActions = useRef<HTMLDivElement>(null);
+  const toTopBar = (e: React.KeyboardEvent) => {
+    if (!isTv || e.key !== 'ArrowUp' || e.defaultPrevented) return;
+    e.preventDefault();
+    topActions.current?.querySelector('button')?.focus();
+  };
   return (
     <div
       className="board-frame min-h-[calc(100dvh-var(--frame-top))] lg:h-[calc(100dvh-var(--frame-top))] bg-slate-50 py-3 px-2 sm:px-6 select-none overflow-x-hidden lg:overflow-hidden"
@@ -96,9 +108,14 @@ export const BoardFrame: React.FC<{
         if (e.detail > 0) (e.target as Element).closest('button')?.blur();
       }}
     >
+      {isTv && (
+        <div className="board-stage">
+          <StageBackdrop theme={STAGE_THEMES.yut} mood="calm" />
+        </div>
+      )}
       <div ref={innerRef} className="board-frame-inner mx-auto w-full h-full flex flex-col gap-3">
-        <div className="h-12 shrink-0 flex items-center justify-between gap-2 bg-white px-3 rounded-2xl border border-slate-200">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="board-top h-12 shrink-0 flex items-center justify-between gap-2 bg-white px-3 rounded-2xl border border-slate-200">
+          <div className="board-top-info flex items-center gap-3 min-w-0">
             <span
               title={game.name}
               className="shrink-0 flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-800 rounded-lg text-xs font-bold whitespace-nowrap"
@@ -107,34 +124,31 @@ export const BoardFrame: React.FC<{
               {/* Phones: the emoji only, so the status beside it keeps its room */}
               <span className="sr-only sm:not-sr-only">{game.name}</span>
             </span>
-            <div className="flex items-center gap-3 text-xs font-semibold text-slate-600 tabular-nums min-w-0 overflow-hidden whitespace-nowrap">
+            <div className="board-top-status flex items-center gap-3 text-xs font-semibold text-slate-600 tabular-nums min-w-0 overflow-hidden whitespace-nowrap">
               {status}
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div ref={topActions} className="board-top-actions flex items-center gap-1">
             <RulesButton className="h-11 lg:h-9 px-2" />
             <SoundButton className="h-11 lg:h-9 px-2" />
             {actions}
             <CancelButton onCancel={onCancel} hidden={finished} />
           </div>
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_var(--panel-w)] lg:grid-rows-[auto_minmax(0,1fr)] gap-3 items-start lg:flex-1 lg:min-h-0">
+        <div className="board-grid grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_var(--panel-w)] lg:grid-rows-[auto_minmax(0,1fr)] gap-3 items-start lg:flex-1 lg:min-h-0">
           {turn && (
-            <div className="relative lg:col-start-2 lg:row-start-1">
+            <div className="board-turn relative lg:col-start-2 lg:row-start-1">
               {turn}
               {alert && <div className="absolute inset-x-0 top-0 h-36 z-20 pointer-events-none">{alert}</div>}
             </div>
           )}
           <div
             className="board-slot relative min-w-0 lg:h-full flex justify-center items-start lg:col-start-1 lg:row-start-1 lg:row-span-2"
-            onPointerDownCapture={sp.dismiss}
+            onKeyDown={toTopBar}
           >
-            <div className="board-fit relative">
-              {board}
-              {splash && sp.visible && <TurnSplash info={splash} />}
-            </div>
+            <div className="board-fit relative">{board}</div>
           </div>
-          <div className="flex flex-col gap-3 lg:col-start-2 lg:row-start-2 lg:h-full lg:min-h-0 lg:overflow-y-auto">
+          <div className="board-panel flex flex-col gap-3 lg:col-start-2 lg:row-start-2 lg:h-full lg:min-h-0 lg:overflow-y-auto">
             {panel}
           </div>
         </div>
@@ -158,11 +172,14 @@ const CancelButton: React.FC<{ onCancel: () => void; hidden: boolean }> = ({ onC
       title={armed ? '한 번 더 누르면 로비로 돌아감' : '이 판을 그만두고 로비로 돌아감'}
       aria-hidden={hidden || undefined}
       tabIndex={hidden ? -1 : undefined}
+      aria-label={armed ? '중단 확인' : '경기 중단'}
+      data-armed={armed || undefined}
       className={`w-24 shrink-0 h-11 lg:h-9 text-xs font-semibold px-2 rounded-lg cursor-pointer ${
         armed ? 'bg-rose-600 text-white' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
       } ${hidden ? 'invisible' : ''}`}
     >
-      {armed ? '중단 확인' : '경기 중단'}
+      {isTv && <LogOut className="w-3.5 h-3.5" aria-hidden />}
+      <span>{armed ? '중단 확인' : '경기 중단'}</span>
     </button>
   );
 };
@@ -198,7 +215,7 @@ export const UndoButton: React.FC<{ onUndo: () => void; can: boolean; title?: st
       }`}
     >
       <Undo2 className="w-3.5 h-3.5" aria-hidden />
-      무르기
+      <span>무르기</span>
     </button>
   );
 };
@@ -261,14 +278,17 @@ const CardShell: React.FC<{ border: string; children: React.ReactNode; foot?: Re
   </div>
 );
 
-/** Big "누구 차례" card in the team color: who moves now, and who comes next */
+/**
+ * Who moves now, and who comes next, in the team color. A hand-over shows here alone (the avatar pops in, the border and
+ * the board's ring change color): nothing is called out over the board, which would come up on every single move.
+ */
 export const TurnCard: React.FC<{
   team: Team;
   /** The member making this move; missing = the computer */
   player?: Participant;
   /** Face of the mover: happy after a big move, sweat in danger */
   mood?: Mood;
-  /** Replaces "차례": "한 번 더" */
+  /** Word after the name when the turn is out of the ordinary: "한 번 더" */
   verb?: string;
   /** Short mark after the name that must not be cut: 흑·백 */
   badge?: React.ReactNode;
@@ -280,7 +300,7 @@ export const TurnCard: React.FC<{
   action?: React.ReactNode;
   /** Which member of a relay team plays now (1-based); shown before `sub` for teams of two or more */
   relay?: { at: number; size: number };
-}> = ({ team, player, mood, verb = '차례', badge, sub, next, aside, action, relay }) => {
+}> = ({ team, player, mood, verb, badge, sub, next, aside, action, relay }) => {
   const c = MEMBER_COLORS[team.color];
   const foot =
     (next && next.length > 0) || action ? (
@@ -301,7 +321,9 @@ export const TurnCard: React.FC<{
     ) : undefined;
   return (
     <CardShell border={c.solid} foot={foot}>
-      <Avatar team={team} player={player} mood={mood} />
+      <div key={player?.id ?? `computer-${team.index}`} className="animate-pop-in shrink-0">
+        <Avatar team={team} player={player} mood={mood} />
+      </div>
       <div className="flex-1 min-w-0">
         <div className="h-5 flex items-center gap-2 text-sm font-bold whitespace-nowrap">
           <span style={{ color: c.ink }}>{team.name}</span>
@@ -309,9 +331,11 @@ export const TurnCard: React.FC<{
         </div>
         <div className="flex items-center gap-2 min-w-0">
           <span className="text-3xl font-black text-slate-900 truncate">{player?.name ?? '컴퓨터'}</span>
-          <span className="text-xl font-black shrink-0" style={{ color: c.ink }}>
-            {verb}
-          </span>
+          {verb && (
+            <span className="text-xl font-black shrink-0" style={{ color: c.ink }}>
+              {verb}
+            </span>
+          )}
         </div>
         <div className="h-6 flex items-center text-sm text-slate-600 whitespace-nowrap overflow-hidden">
           {relay && relay.size > 1 && (
@@ -421,6 +445,7 @@ export const TeamList: React.FC<{
       {teams.map((t) => {
         const c = MEMBER_COLORS[t.color];
         const p = progress(t);
+        const mark = badge?.(t);
         const segments = !dense && p.total !== undefined && p.total <= 10 ? p.total : 0;
         const members = t.members.length ? t.members.map((m) => m.name).join('·') : '컴퓨터';
         const name = (
@@ -443,7 +468,7 @@ export const TeamList: React.FC<{
                 <span className="text-sm text-slate-600 truncate">{members}</span>
               </div>
             ) : (
-              <div className="w-24 shrink-0 min-w-0">
+              <div className="team-names w-24 shrink-0 min-w-0">
                 {name}
                 <div className="text-sm text-slate-600 truncate">{members}</div>
               </div>
@@ -457,7 +482,8 @@ export const TeamList: React.FC<{
                   {p.total !== undefined && `/${p.total}`}
                   {p.unit}
                 </span>
-                {p.note && <span className="ml-1 text-sm text-slate-600 truncate">{p.note}</span>}
+                {/* TV: the wider names leave no room for both, and the note can be read off the board */}
+                {p.note && !(isTv && mark) && <span className="ml-1 text-sm text-slate-600 truncate">{p.note}</span>}
               </div>
               {segments > 0 && (
                 <div className="mt-1 flex gap-1" aria-hidden>
@@ -471,7 +497,7 @@ export const TeamList: React.FC<{
                 </div>
               )}
             </div>
-            {badge && <div className="shrink-0 flex justify-end">{badge(t)}</div>}
+            {mark && <div className="shrink-0 flex justify-end">{mark}</div>}
           </div>
         );
       })}

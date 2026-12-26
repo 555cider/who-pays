@@ -453,11 +453,131 @@ html.tv [data-phase='board'] > header {
   display: none;
 }
 html.tv [data-phase='board'] {
-  background: var(--color-slate-50);
+  background: #120c24;
 }
+/*
+ * Board games: the night market behind, the board as tall as the safe area, everything else in the side panel with the
+ * top bar as its first row. `--tv-scale` (BoardFrame `tvScale`) sizes the panel to what it holds.
+ */
 html.tv .board-frame {
   --frame-top: calc(2 * var(--tv-safe-y));
+  --tvu: min(100vw / 1280, 100vh / 720);
+  --bu: calc(var(--tvu) * var(--tv-scale, 1));
   --text-xs: calc(var(--bu) * 14);
+  --panel-w: max(var(--tvu) * 452, var(--bu) * 380);
+  padding: 0;
+  background: none;
+  /* The ring around the board is drawn outside it */
+  overflow: visible;
+}
+html.tv .board-stage {
+  position: fixed;
+  inset: 0;
+}
+/* A board stays up for ten minutes and more: no light is redrawn all that time */
+html.tv .board-stage .stage-bulb {
+  animation: none;
+  will-change: auto;
+}
+html.tv .board-frame-inner {
+  position: relative;
+  max-width: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--panel-w);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  column-gap: calc(var(--tvu) * 24);
+  row-gap: calc(var(--tvu) * 10);
+}
+html.tv .board-grid {
+  display: contents;
+}
+html.tv .board-slot {
+  grid-area: 1 / 1 / -1 / 2;
+}
+html.tv .board-top {
+  grid-area: 1 / 2;
+  height: calc(var(--tvu) * 44);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+html.tv .board-turn {
+  grid-area: 2 / 2;
+}
+/* It scrolls, which clips: the box reaches past its cell by the focus ring, the content stays where it was */
+html.tv .board-panel {
+  grid-area: 3 / 2;
+  height: auto;
+  margin: calc(var(--tvu) * -12);
+  padding: calc(var(--tvu) * 12);
+}
+/* On the night sky: dark plates, as the bet games' HUD */
+html.tv :is(.board-top-info, .board-top-actions button, .board-caption) {
+  background: rgba(12, 8, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+html.tv .board-top-info {
+  height: 100%;
+  padding: 0 calc(var(--tvu) * 10);
+  border-radius: calc(var(--tvu) * 12);
+  gap: calc(var(--tvu) * 8);
+}
+html.tv .board-top-info > span {
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-size: calc(var(--tvu) * 18);
+  font-weight: 900;
+}
+html.tv .board-top-status {
+  color: inherit;
+  font-size: calc(var(--tvu) * 16);
+  gap: calc(var(--tvu) * 10);
+}
+html.tv .board-top-status b {
+  color: inherit;
+}
+/* The danger badge needs no pill on the dark bar */
+html.tv .board-top-status > span {
+  padding: 0;
+  background: none;
+}
+/* Icons alone; the focused button spells itself out in the room the status leaves */
+html.tv .board-top-actions {
+  gap: calc(var(--tvu) * 6);
+}
+html.tv .board-top-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--tvu) * 6);
+  width: auto;
+  height: calc(var(--tvu) * 42);
+  padding: 0 calc(var(--tvu) * 9);
+  font-size: calc(var(--tvu) * 16);
+}
+html.tv .board-top-actions button > svg {
+  width: calc(var(--tvu) * 20);
+  height: calc(var(--tvu) * 20);
+}
+html.tv .board-top-actions button:not(:focus-visible, [data-armed]) > span {
+  display: none;
+}
+html.tv .board-top-actions button[data-armed] {
+  background: var(--color-rose-600);
+}
+html.tv .board-top:has(.board-top-actions :focus-visible) .board-top-status {
+  display: none;
+}
+html.tv .board-caption {
+  width: max-content;
+  margin-inline: auto;
+  padding: 0 calc(var(--tvu) * 16);
+  border-radius: 999px;
+}
+html.tv .team-names {
+  width: calc(var(--tvu) * 190);
 }
 
 /* Fixed small sizes one step up too, except where a wider screen already sets its own */

@@ -6,6 +6,7 @@ import type { Participant } from '../../types';
 import { gameNow } from '../../utils/pause';
 import { rand } from '../../utils/random';
 import { sound } from '../../utils/sound';
+import { isTv } from '../../utils/tv';
 import { getBoardGame, optionValues } from '../registry';
 import { CrisisBanner, useWinSequence, WinBanner } from '../shared/banners';
 import {
@@ -607,10 +608,13 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
         <b className="text-slate-800">{over ? game.moves.length : game.moves.length + 1}</b>
         {over ? '수' : '수째'}
       </span>
-      <span className="flex items-center gap-1">
-        <Clock className="w-3.5 h-3.5" aria-hidden />
-        {formatClock((endedAt.current ?? gameNow()) - startedAt)}
-      </span>
+      {/* TV: the bar is one side panel wide, so the danger mark takes the clock's place */}
+      {!(isTv && inDanger) && (
+        <span className="flex items-center gap-1">
+          <Clock className="w-3.5 h-3.5" aria-hidden />
+          {formatClock((endedAt.current ?? gameNow()) - startedAt)}
+        </span>
+      )}
       {inDanger && (
         <span className="flex items-center gap-1 rounded-full bg-slate-900 text-amber-300 px-2 py-0.5 whitespace-nowrap">
           <Siren className="w-3.5 h-3.5 text-rose-400" aria-hidden />
@@ -640,8 +644,8 @@ export const OmokView: React.FC<BoardViewProps> = ({ teams, first, options, paus
         )
       }
       board={board}
+      tvScale={1.22}
       turnTeam={over ? null : current}
-      splash={over ? null : { key: game.moves.length, team: current, player }}
       panel={panel}
     />
   );

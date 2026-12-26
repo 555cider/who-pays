@@ -6,6 +6,7 @@ import { prefersReducedMotion } from '../../utils/motion';
 import { gameNow } from '../../utils/pause';
 import { rand } from '../../utils/random';
 import { sound } from '../../utils/sound';
+import { isTv } from '../../utils/tv';
 import { getBoardGame, optionValues } from '../registry';
 import { BoardCaption, CrisisBanner, useWinSequence, WinBanner } from '../shared/banners';
 import {
@@ -54,6 +55,8 @@ import { fourResult, HintUse, MoveMeta } from './result';
 
 const META = getBoardGame('four');
 const DROP_MS = 420;
+/** After a stone lands, a second impatient Enter is not yet the next player's: the cursor still stands on that column */
+const KEY_GUARD_MS = 400;
 const THINK_MS = 600;
 const TIMEOUT_MS = 900;
 
@@ -223,6 +226,7 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
     }, TIMEOUT_MS);
   };
 
+  const landedAt = useRef(-Infinity);
   // After every move: let the stone fall, then end the game or start the next side's turn
   useEffect(() => {
     const local: ReturnType<typeof setTimeout>[] = [];
@@ -243,6 +247,7 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
         }
         return;
       }
+      if (game.moves.length && !tookBack) landedAt.current = performance.now();
       const threats = winningColumns(game, other(game.turn)).length;
       setDanger(threats);
       clock.start(isComputer(teams[game.turn]) ? 0 : turnMs);
@@ -301,6 +306,8 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
 
   const onColumn = (col: number, e: React.MouseEvent) => {
     if (!canAct || !canDrop(game, col)) return;
+    // detail 0: pressed with a key, not a pointer
+    if (e.detail === 0 && performance.now() - landedAt.current < KEY_GUARD_MS) return;
     tap.press(String(col), () => doDrop(col), e);
   };
 
@@ -346,7 +353,6 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
             ? 'sweat'
             : 'normal'
       }
-      verb="차례"
       relay={relaySize ? { at: (teamMoves(side) % relaySize) + 1, size: relaySize } : undefined}
       sub={!human ? '생각 중…' : relaySize > 1 && huddle.team === null ? <NoTalkNote /> : null}
       next={[nextUp]}
@@ -382,14 +388,17 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
         <b className="text-slate-800">{over ? game.moves.length : game.moves.length + 1}</b>
         {over ? '수' : '수째'}
       </span>
-      <span className="hidden sm:flex items-center gap-1">
-        <Timer className="w-3.5 h-3.5" aria-hidden />
-        {formatClock(elapsed)}
-      </span>
+      {/* TV: the bar is one side panel wide, so in danger the columns to block take the clock's place */}
+      {!(isTv && !over && danger > 0) && (
+        <span className="hidden sm:flex items-center gap-1">
+          <Timer className="w-3.5 h-3.5" aria-hidden />
+          {formatClock(elapsed)}
+        </span>
+      )}
       {!over && danger > 0 && (
         <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900 text-amber-300 whitespace-nowrap">
           <Siren className="w-3.5 h-3.5" aria-hidden />
-          <span className="hidden sm:inline">위기 · </span>막을 곳 {danger}군데
+          {!isTv && <span className="hidden sm:inline">위기 · </span>}막을 곳 {danger}군데
         </span>
       )}
     </>
@@ -604,8 +613,8 @@ export const FourView: React.FC<BoardViewProps> = ({ teams, first, options, paus
       // The drop row above the board is one cell (half on touch screens) more than its 7 × 6, plus the gap
       boardAspect={COLS / (ROWS + dropRow)}
       boardExtra="calc(var(--spacing) * 2)"
+      tvScale={1.22}
       turnTeam={over ? null : team}
-      splash={over || busy ? null : { key: game.moves.length, team, player }}
       turn={
         <div className="flex flex-col gap-3">
           {turnCard}

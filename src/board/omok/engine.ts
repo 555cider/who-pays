@@ -151,14 +151,6 @@ function openThreeInDir(cells: Cell[], i: number, stone: Stone, dr: number, dc: 
   );
 }
 
-/** Number of open threes a stone at `i` would make */
-export function openThreesAt(cells: readonly Cell[], i: number, stone: Stone): number {
-  const next = withStone(cells, i, stone);
-  let n = 0;
-  for (const [dr, dc] of DIRS) if (openThreeInDir(next, i, stone, dr, dc)) n++;
-  return n;
-}
-
 /** Why `stone` may not go at `i`, or null when it may */
 export function forbiddenReason(cells: readonly Cell[], i: number, stone: Stone): Forbidden | null {
   if (cells[i] !== 0) return 'occupied';

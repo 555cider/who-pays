@@ -118,23 +118,6 @@ export type RpsEvent =
   | { type: 'split'; round: number; decided: { id: string; rank: number }[] }
   | { type: 'finish' };
 
-/** Rounds until the rank at 0-based `offset` inside a group of `size` is final (no suspense rule) */
-export function roundsToDecide(size: number, offset: number): number {
-  let m = size;
-  let pos = offset;
-  let k = 0;
-  while (m > 1) {
-    const w = Math.ceil(m / 2);
-    if (pos < w) m = w;
-    else {
-      pos -= w;
-      m -= w;
-    }
-    k++;
-  }
-  return k;
-}
-
 export function groupLabel(g: { lo: number; hi: number }): string {
   return g.lo === g.hi ? `${g.lo}등` : `${g.lo}~${g.hi}위 결정전`;
 }
